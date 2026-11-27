@@ -1,9 +1,9 @@
-; Inno Setup Script for LaserCraft Studio 2.0 (Windows Installer)
+; Inno Setup Script for LaserCraft Studio (Windows Installer)
 ; Build with: iscc packaging\windows\installer.iss
 
 #define MyAppName "LaserCraft Studio"
 #ifndef MyAppVersion
-  #define MyAppVersion "2.0.0"
+  #define MyAppVersion "2.1.0"
 #endif
 #define MyAppPublisher "LaserCraft Studio"
 #define MyAppExeName "LaserCraftStudio.exe"

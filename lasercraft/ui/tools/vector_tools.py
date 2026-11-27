@@ -443,26 +443,28 @@ class NodeEditTool(CanvasTool):
         self.canvas.update()
 
     def paint_overlay(self, painter: QPainter) -> None:
-        accent = QColor(theme.current().accent)
+        pal = theme.current()
+        accent = QColor(pal.accent)
+        sec = QColor(pal.accent_secondary)
         for shape in self._editable_paths():
             for sp_i, sp in enumerate(shape.subpaths):
                 for n_i, node in enumerate(sp.nodes):
                     wp = self.canvas.doc_to_widget(QPointF(node.x, node.y))
                     is_act = self._active == (shape, sp_i, n_i)
                     if is_act or node.has_in or node.has_out:
-                        painter.setPen(QPen(QColor("#94a3b8"), 1.0))
+                        painter.setPen(QPen(QColor(pal.text_dim), 1.0))
                         for hx, hy in ((node.in_x, node.in_y), (node.out_x, node.out_y)):
                             hp = self.canvas.doc_to_widget(QPointF(hx, hy))
                             if math.hypot(hp.x() - wp.x(), hp.y() - wp.y()) > 1.5:
                                 painter.drawLine(wp, hp)
-                                painter.setBrush(QColor("#38bdf8"))
-                                painter.drawEllipse(hp, 3.5, 3.5)
+                                painter.setBrush(sec)
+                                painter.drawEllipse(hp, 3.6, 3.6)
                     painter.setPen(QPen(accent, 1.5))
                     painter.setBrush(accent if is_act else QColor("#FFFFFF"))
                     if node.kind == "corner":
                         painter.drawRect(QRectF(wp.x() - 4, wp.y() - 4, 8, 8))
                     else:
-                        painter.drawEllipse(wp, 4.2, 4.2)
+                        painter.drawEllipse(wp, 4.4, 4.4)
 
     def build_options_widget(self) -> QWidget:
         w = QWidget()

@@ -13,6 +13,7 @@ fi
 
 "$PYTHON" -m PyInstaller --noconfirm --clean lasercraft.spec
 
+APP_VER="$("$PYTHON" -c "import lasercraft; print(lasercraft.__version__)")"
 echo "Standalone Linux build created at: ${ROOT}/dist/LaserCraftStudio/LaserCraftStudio"
-tar -C dist -czf "dist/LaserCraftStudio-2.0.0-linux-x86_64.tar.gz" LaserCraftStudio
-echo "Packaged archive: ${ROOT}/dist/LaserCraftStudio-2.0.0-linux-x86_64.tar.gz"
+tar -C dist -czf "dist/LaserCraftStudio-${APP_VER}-linux-x86_64.tar.gz" LaserCraftStudio
+echo "Packaged archive: ${ROOT}/dist/LaserCraftStudio-${APP_VER}-linux-x86_64.tar.gz"

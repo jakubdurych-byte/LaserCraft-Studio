@@ -28,8 +28,8 @@ class LayersPanel(QWidget):
         self._syncing = False
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(6, 6, 6, 6)
-        lay.setSpacing(6)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setSpacing(8)
 
         # Blend mode + Opacity bar
         top = QHBoxLayout()
@@ -45,7 +45,8 @@ class LayersPanel(QWidget):
         self.opacity_slider.sliderReleased.connect(self._on_opacity_commit)
         top.addWidget(self.opacity_slider)
         self.lbl_opacity = QLabel("100%")
-        self.lbl_opacity.setFixedWidth(34)
+        self.lbl_opacity.setObjectName("NumericValue")
+        self.lbl_opacity.setFixedWidth(38)
         top.addWidget(self.lbl_opacity)
         lay.addLayout(top)
 

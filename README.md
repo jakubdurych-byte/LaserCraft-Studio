@@ -1,6 +1,6 @@
-# LaserCraft Studio 2.0
+# LaserCraft Studio 2.1
 
-A professional, offline-first desktop graphics, image processing, vector design, and laser preparation suite built with Python & PyQt6.
+A modern, highly customizable, offline-first desktop graphics, image processing, vector design, and laser preparation studio built with Python & PyQt6.
 
 ## Quick Start
 
@@ -63,4 +63,7 @@ Produces `dist/LaserCraftStudio/LaserCraftStudio` and `dist/LaserCraftStudio-2.0
 - **`lasercraft/laser/`** — Geometry validator (duplicate lines, overlapping paths, open/closed paths, self-intersections, tiny shapes, excessive nodes) and laser optimizer (deduplication, endpoint joining, hairline stroke normalization, inner-first + nearest-neighbor travel ordering, color separation, cut/score/engrave preview, LightBurn/Glowforge/xTool/RDWorks presets, and Floyd-Steinberg/Jarvis/Bayer raster engraving dithering).
 - **`lasercraft/ai/`** — Offline-first model status manager & 10 local creative tools (background removal, object select, smart enhance, restore, super-resolution, auto-cleanup, sketch-to-line-art, photo-to-illustration, region segmentation, vector assist).
 - **`lasercraft/batch/`** — Resilient batch automation pipeline with ordered workflow steps, reusable JSON presets, folder recursion, progress reporting, and cancellation.
-- **`lasercraft/ui/`** — Restrained Graphite/Midnight/Daylight themes, crisp themed SVG icons, multi-document tabs, 5 dedicated workspaces (`Design & Vector`, `Cutout & BG`, `Enhance & AI`, `Trace & Laser`, `Batch Converter`), interactive canvas with zoom-to-cursor, rulers, grid, pixel grid, draggable guides, snapping, marching-ants selection, and full raster/vector tool palettes.
+- **`lasercraft/ui/`** —
+  - **Theme Studio & 15 Built-in Themes** (`theme.py`, `theme_studio.py`): *Midnight Studio*, *Obsidian*, *Aurora*, *Cyberpunk*, *Forest*, *Lavender Dreams*, *Crimson*, *Ocean*, *Warm Minimal*, *Nord Studio*, *Dracula Studio*, *Light Studio*, *AMOLED*, *Graphite Studio*, and *High Contrast (Okabe-Ito)*, plus Automatic OS System Theme, harmonious Random Theme Generator, live HEX/RGB/HSV color editor, gradient/texture/radius/typography controls, WCAG contrast audit, and `.lctheme.json` import/export.
+  - **Smooth Animations & Micro-Interactions** (`animations.py`): Zero-stutter theme crossfade transitions, gliding workspace navigation, animated collapsible panels, toggle switches, floating toast notifications, smooth canvas zoom, and OS reduced-motion support.
+  - **Customizable Workspace, Toolbar & 10-Section Preferences** (`preferences.py`, `preferences_dialog.py`, `toolbar_editor.py`): Visual drag-and-drop toolbar editor, 5 built-in layout presets + user-saved custom dock layouts, multi-document tabs, 5 creative workspaces (`Design & Vector`, `Cutout & BG`, `Enhance & AI`, `Trace & Laser`, `Batch`), atmospheric welcome screen, and full raster/vector tool palettes.

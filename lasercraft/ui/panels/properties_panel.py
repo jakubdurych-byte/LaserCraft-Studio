@@ -56,24 +56,26 @@ class PropertiesPanel(PanelPage):
         # Vector Arrange, Align, Booleans & Transform
         self.sec_arrange = self.section("Align, Transform & Booleans", True)
         align_row = QHBoxLayout()
+        align_row.setSpacing(2)
         for ic, tip, mode in (
             ("align_left", "Align Left", "left"), ("align_hcenter", "Align Center H", "hcenter"),
             ("align_right", "Align Right", "right"), ("align_top", "Align Top", "top"),
             ("align_vcenter", "Align Center V", "vcenter"), ("align_bottom", "Align Bottom", "bottom"),
         ):
-            align_row.addWidget(tool_button(ic, tip, lambda m=mode: self._align(m)))
+            align_row.addWidget(tool_button(ic, tip, lambda m=mode: self._align(m), size=16))
         align_row.addStretch(1)
         self.sec_arrange.addLayout(align_row)
 
         dist_row = QHBoxLayout()
-        dist_row.addWidget(tool_button("distribute_h", "Distribute Horizontally", lambda: self._distribute("h")))
-        dist_row.addWidget(tool_button("distribute_v", "Distribute Vertically", lambda: self._distribute("v")))
-        dist_row.addWidget(tool_button("flip_h", "Mirror Horizontally", lambda: self._mirror(True)))
-        dist_row.addWidget(tool_button("flip_v", "Mirror Vertically", lambda: self._mirror(False)))
-        dist_row.addWidget(tool_button("rotate_cw", "Rotate 90° CW", lambda: self._rotate(90)))
-        dist_row.addWidget(tool_button("duplicate", "Duplicate Selected", self._duplicate_shapes))
-        dist_row.addWidget(tool_button("group", "Group Shapes", self._group_shapes))
-        dist_row.addWidget(tool_button("ungroup", "Ungroup Shapes", self._ungroup_shapes))
+        dist_row.setSpacing(2)
+        dist_row.addWidget(tool_button("distribute_h", "Distribute Horizontally", lambda: self._distribute("h"), size=16))
+        dist_row.addWidget(tool_button("distribute_v", "Distribute Vertically", lambda: self._distribute("v"), size=16))
+        dist_row.addWidget(tool_button("flip_h", "Mirror Horizontally", lambda: self._mirror(True), size=16))
+        dist_row.addWidget(tool_button("flip_v", "Mirror Vertically", lambda: self._mirror(False), size=16))
+        dist_row.addWidget(tool_button("rotate_cw", "Rotate 90° CW", lambda: self._rotate(90), size=16))
+        dist_row.addWidget(tool_button("duplicate", "Duplicate Selected", self._duplicate_shapes, size=16))
+        dist_row.addWidget(tool_button("group", "Group Shapes", self._group_shapes, size=16))
+        dist_row.addWidget(tool_button("ungroup", "Ungroup Shapes", self._ungroup_shapes, size=16))
         dist_row.addStretch(1)
         self.sec_arrange.addLayout(dist_row)
 
@@ -104,6 +106,7 @@ class PropertiesPanel(PanelPage):
         self.sec_text.addLayout(hbox(self.chk_bold, self.chk_italic, stretch_last=True))
 
         self.canvas.selectionShapesChanged.connect(self.refresh)
+        self.refresh()
 
     def set_controller(self, ctrl: DocumentController | None) -> None:
         if self.ctrl is not None:

@@ -6,6 +6,7 @@ from PyQt6.QtWidgets import QCheckBox, QFileDialog, QListWidget, QListWidgetItem
 
 from lasercraft.core.controller import DocumentController
 from lasercraft.core.document import RasterLayer, VectorLayer
+from lasercraft.ui import theme
 from lasercraft.ui.canvas import StudioCanvas
 from lasercraft.ui.widgets.common import PanelPage, SliderRow, button, combo, hbox, hint
 
@@ -98,11 +99,12 @@ class LaserPanel(PanelPage):
         self._report = rep
         self.issue_list.clear()
         segs = []
-        color_map = {"error": "#ef4444", "warning": "#f59e0b", "info": "#38bdf8"}
+        pal = theme.current()
+        color_map = {"error": pal.danger, "warning": pal.warning, "info": pal.info}
         for iss in rep.issues:
             prefix = {"error": "[ERR]", "warning": "[WARN]", "info": "[INFO]"}.get(iss.severity, "")
             self.issue_list.addItem(QListWidgetItem(f"{prefix} {iss.code}: {iss.message}"))
-            col = color_map.get(iss.severity, "#f59e0b")
+            col = color_map.get(iss.severity, pal.warning)
             for p1, p2 in iss.highlight_segments:
                 segs.append((p1, p2, col))
         self.canvas.set_diagnostic_segments(segs)
@@ -117,7 +119,7 @@ class LaserPanel(PanelPage):
             return
         iss = self._report.issues[row]
         if iss.highlight_segments:
-            self.canvas.set_diagnostic_segments([(p1, p2, "#ef4444") for p1, p2 in iss.highlight_segments])
+            self.canvas.set_diagnostic_segments([(p1, p2, theme.current().danger) for p1, p2 in iss.highlight_segments])
 
     def _run_optimize(self) -> None:
         if not self.ctrl:

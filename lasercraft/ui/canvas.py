@@ -1,11 +1,12 @@
-"""High-precision interactive graphics canvas with zoom-to-cursor, pan, rulers, grid,
-pixel grid, draggable guides, snapping, marching-ants selection, split comparison,
-and pluggable raster/vector tools.
+"""High-precision interactive graphics canvas with smooth animated zoom, pan, rulers,
+grid, pixel grid, draggable guides, snapping, marching-ants selection, split comparison,
+atmospheric welcome state, drag-and-drop feedback, and pluggable raster/vector tools.
 """
 
 from __future__ import annotations
 
 import math
+import os
 from typing import Any
 
 import cv2
@@ -14,15 +15,18 @@ from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QColor,
     QDragEnterEvent,
+    QDragLeaveEvent,
     QDropEvent,
     QFont,
     QImage,
     QKeyEvent,
+    QLinearGradient,
     QMouseEvent,
     QPainter,
     QPainterPath,
     QPen,
     QPixmap,
+    QRadialGradient,
     QTransform,
     QWheelEvent,
 )
@@ -32,11 +36,11 @@ from lasercraft.core.controller import DocumentController
 from lasercraft.core.document import Document, Guide, RasterLayer, VectorLayer
 from lasercraft.core.render import paint_document, qimage_from_rgba
 from lasercraft.io.formats import SUPPORTED_INPUT_EXTENSIONS
-from lasercraft.ui import theme
+from lasercraft.ui import animations, icons, preferences, theme
 from lasercraft.ui.tools.base import CanvasTool
 from lasercraft.vector.model import Shape
 
-RULER_SIZE = 22
+RULER_SIZE = 24
 
 
 class StudioCanvas(QWidget):
@@ -44,6 +48,9 @@ class StudioCanvas(QWidget):
 
     fileDropped = pyqtSignal(str)
     emptyClicked = pyqtSignal()
+    newDocumentRequested = pyqtSignal()
+    themeStudioRequested = pyqtSignal()
+    recentFileClicked = pyqtSignal(str)
     zoomChanged = pyqtSignal(float)
     cursorMoved = pyqtSignal(int, int, tuple)  # x, y, (r, g, b, a)
     selectionShapesChanged = pyqtSignal(list)  # list[Shape]
@@ -61,6 +68,13 @@ class StudioCanvas(QWidget):
         # Viewport transform: widget_pt = doc_pt * zoom + pan + (ruler_offset)
         self._zoom: float = 1.0
         self._pan: QPointF = QPointF(40.0, 40.0)
+        self._target_zoom: float = 1.0
+        self._target_pan: QPointF = QPointF(40.0, 40.0)
+        self._zoom_anim_active: bool = False
+        self._zoom_timer = QTimer(self)
+        self._zoom_timer.setInterval(16)
+        self._zoom_timer.timeout.connect(self._tick_smooth_zoom)
+
         self._space_held: bool = False
         self._panning: bool = False
         self._pan_last: QPointF = QPointF()
@@ -68,31 +82,43 @@ class StudioCanvas(QWidget):
         self._cursor_doc: QPointF | None = None
 
         # View options
-        self.show_rulers: bool = True
-        self.show_grid: bool = False
-        self.grid_spacing: int = 32
-        self.show_pixel_grid: bool = True  # auto-shown when zoom >= 8x
-        self.show_guides: bool = True
-        self.snap_to_grid: bool = False
-        self.snap_to_guides: bool = True
-        self.snap_to_objects: bool = True
-        self.backdrop: str = "checker"  # checker | white | dark | gray
+        p = preferences.current()
+        self.show_rulers: bool = p.show_rulers
+        self.show_grid: bool = p.show_grid
+        self.grid_spacing: int = p.grid_spacing
+        self.show_pixel_grid: bool = p.show_pixel_grid
+        self.show_guides: bool = p.show_guides
+        self.snap_to_grid: bool = p.snap_to_grid
+        self.snap_to_guides: bool = p.snap_to_guides
+        self.snap_to_objects: bool = p.snap_to_objects
+        self.backdrop: str = p.canvas_backdrop  # checker | white | dark | gray
+
+        # Drag-and-drop visual feedback
+        self._drag_hover: bool = False
+
+        # Welcome screen interactive buttons & ambient clock
+        self._welcome_hits: list[tuple[QRectF, str, Any]] = []
+        self._hover_hit: str | None = None
+        self._ambient_phase: float = 0.0
+        self._ambient_timer = QTimer(self)
+        self._ambient_timer.setInterval(45)
+        self._ambient_timer.timeout.connect(self._tick_ambient)
 
         # Dragging a guide from a ruler
         self._dragging_guide: Guide | None = None
 
-        # Split-view comparison (optional)
+        # Split-view comparison
         self.split_enabled: bool = False
         self.split_ratio: float = 0.5
         self._split_before_qimg: QImage | None = None
         self._dragging_split: bool = False
 
-        # Extra overlay (e.g. laser diagnostics or trace preview contours)
+        # Extra overlays
         self._overlay_qimg: QImage | None = None
         self._overlay_opacity: float = 1.0
         self._diagnostic_segments: list[tuple[tuple[float, float], tuple[float, float], str]] = []
 
-        # Selected vector shapes (managed by vector select/node tools)
+        # Selected vector shapes
         self.selected_shape_ids: list[str] = []
 
         # Marching ants animation for raster selection
@@ -100,7 +126,7 @@ class StudioCanvas(QWidget):
         self._selection_cache_id: int | None = None
         self._selection_contours: list[np.ndarray] = []
         self._ants_timer = QTimer(self)
-        self._ants_timer.setInterval(120)
+        self._ants_timer.setInterval(110)
         self._ants_timer.timeout.connect(self._tick_ants)
         self._ants_timer.start()
 
@@ -108,16 +134,20 @@ class StudioCanvas(QWidget):
         self._probe_rev: int = -1
         self._probe_rgba: np.ndarray | None = None
 
-        self._checker = self._make_checker(10)
+        self._checker_dark = self._make_checker(10, True)
+        self._checker_light = self._make_checker(10, False)
+        self._sync_ambient_timer()
 
     # ------------------------------------------------------------------
     @staticmethod
-    def _make_checker(tile: int = 10) -> QPixmap:
+    def _make_checker(tile: int = 10, dark: bool = True) -> QPixmap:
+        c1 = QColor("#242730" if dark else "#e6e8ee")
+        c2 = QColor("#303440" if dark else "#f7f8fb")
         pm = QPixmap(tile * 2, tile * 2)
-        pm.fill(QColor("#2c2f36"))
+        pm.fill(c1)
         p = QPainter(pm)
-        p.fillRect(0, 0, tile, tile, QColor("#393d46"))
-        p.fillRect(tile, tile, tile, tile, QColor("#393d46"))
+        p.fillRect(0, 0, tile, tile, c2)
+        p.fillRect(tile, tile, tile, tile, c2)
         p.end()
         return pm
 
@@ -133,6 +163,34 @@ class StudioCanvas(QWidget):
     def ruler_offset(self) -> float:
         return float(RULER_SIZE) if self.show_rulers else 0.0
 
+    def _sync_ambient_timer(self) -> None:
+        """Run the subtle welcome-screen animation ONLY when empty and motion is enabled."""
+        p = preferences.current()
+        pal = theme.current()
+        want = (
+            self.doc is None
+            and p.animated_welcome
+            and not p.minimal_effects_mode
+            and pal.background_effect != "none"
+            and animations.motion_enabled()
+        )
+        if want and not self._ambient_timer.isActive():
+            self._ambient_timer.start()
+        elif not want and self._ambient_timer.isActive():
+            self._ambient_timer.stop()
+
+    def refresh_theme(self) -> None:
+        self._sync_ambient_timer()
+        self.update()
+
+    def _tick_ambient(self) -> None:
+        if self.doc is not None or not self.isVisible():
+            self._ambient_timer.stop()
+            return
+        speed = max(0.3, min(2.5, preferences.current().animation_speed))
+        self._ambient_phase = (self._ambient_phase + 0.018 * speed) % (math.tau * 100)
+        self.update()
+
     # ------------------------------------------------------------------
     def set_controller(self, ctrl: DocumentController | None, fit: bool = True) -> None:
         if self.controller is not None:
@@ -147,12 +205,15 @@ class StudioCanvas(QWidget):
         self._probe_rgba = None
         self._selection_cache_id = None
         self._selection_contours = []
+        self._zoom_anim_active = False
+        self._zoom_timer.stop()
         if ctrl is not None:
             ctrl.changed.connect(self._on_doc_changed)
             ctrl.previewChanged.connect(self.update)
             ctrl.selectionChanged.connect(self._on_doc_changed)
             if fit:
                 self.fit_to_screen()
+        self._sync_ambient_timer()
         self.update()
 
     def _on_doc_changed(self) -> None:
@@ -210,8 +271,10 @@ class StudioCanvas(QWidget):
 
     def widget_to_doc(self, pt: QPointF) -> QPointF:
         r = self.ruler_offset
-        return QPointF((pt.x() - r - self._pan.x()) / max(self._zoom, 1e-6),
-                       (pt.y() - r - self._pan.y()) / max(self._zoom, 1e-6))
+        return QPointF(
+            (pt.x() - r - self._pan.x()) / max(self._zoom, 1e-6),
+            (pt.y() - r - self._pan.y()) / max(self._zoom, 1e-6),
+        )
 
     def doc_rect_to_widget(self, rect: QRectF) -> QRectF:
         p0 = self.doc_to_widget(rect.topLeft())
@@ -219,7 +282,6 @@ class StudioCanvas(QWidget):
         return QRectF(p0, p1)
 
     def snap_point(self, pt: QPointF, exclude_ids: set[str] | None = None) -> QPointF:
-        """Snap a document coordinate to grid, guides, and/or nearby object edges."""
         x, y = pt.x(), pt.y()
         tol = 8.0 / max(self._zoom, 1e-4)
         best_dx, best_dy = tol, tol
@@ -262,33 +324,77 @@ class StudioCanvas(QWidget):
         return QPointF(snapped_x, snapped_y)
 
     # ------------------------------------------------------------------
-    # Zoom & Fit
+    # Smooth Animated Zoom & Fit
     # ------------------------------------------------------------------
-    def set_zoom(self, zoom: float, anchor_widget: QPointF | None = None) -> None:
+    def _tick_smooth_zoom(self) -> None:
+        if not self._zoom_anim_active:
+            self._zoom_timer.stop()
+            return
+        alpha = min(0.45, 0.28 * preferences.current().animation_speed)
+        dz = self._target_zoom - self._zoom
+        dp = self._target_pan - self._pan
+        if abs(dz) < 1e-3 and abs(dp.x()) < 0.35 and abs(dp.y()) < 0.35:
+            self._zoom = self._target_zoom
+            self._pan = QPointF(self._target_pan)
+            self._zoom_anim_active = False
+            self._zoom_timer.stop()
+        else:
+            self._zoom += dz * alpha
+            self._pan = QPointF(self._pan.x() + dp.x() * alpha, self._pan.y() + dp.y() * alpha)
+        self.zoomChanged.emit(self._zoom)
+        self.update()
+
+    def set_zoom(self, zoom: float, anchor_widget: QPointF | None = None, animate: bool = False) -> None:
         if not self.doc:
             return
         new_z = float(np.clip(zoom, 0.05, 64.0))
         if anchor_widget is None:
             anchor_widget = QPointF(self.width() / 2.0, self.height() / 2.0)
-        doc_pt = self.widget_to_doc(anchor_widget)
-        self._zoom = new_z
-        r = self.ruler_offset
-        self._pan = QPointF(anchor_widget.x() - r - doc_pt.x() * new_z, anchor_widget.y() - r - doc_pt.y() * new_z)
-        self.zoomChanged.emit(self._zoom)
-        self.update()
 
-    def fit_to_screen(self) -> None:
+        r = self.ruler_offset
+        base_z = self._target_zoom if self._zoom_anim_active else self._zoom
+        base_pan = self._target_pan if self._zoom_anim_active else self._pan
+        doc_pt = QPointF(
+            (anchor_widget.x() - r - base_pan.x()) / max(base_z, 1e-6),
+            (anchor_widget.y() - r - base_pan.y()) / max(base_z, 1e-6),
+        )
+        target_pan = QPointF(anchor_widget.x() - r - doc_pt.x() * new_z, anchor_widget.y() - r - doc_pt.y() * new_z)
+
+        if animate and preferences.current().smooth_canvas_zoom and animations.motion_enabled():
+            self._target_zoom = new_z
+            self._target_pan = target_pan
+            self._zoom_anim_active = True
+            if not self._zoom_timer.isActive():
+                self._zoom_timer.start()
+        else:
+            self._zoom_anim_active = False
+            self._zoom_timer.stop()
+            self._zoom = self._target_zoom = new_z
+            self._pan = self._target_pan = target_pan
+            self.zoomChanged.emit(self._zoom)
+            self.update()
+
+    def fit_to_screen(self, animate: bool = False) -> None:
         if not self.doc:
             return
         r = self.ruler_offset
-        avail_w = max(80.0, self.width() - r - 64.0)
-        avail_h = max(80.0, self.height() - r - 64.0)
-        z = min(avail_w / max(1, self.doc.width), avail_h / max(1, self.doc.height), 4.0)
-        self._zoom = max(0.05, z)
-        self._pan = QPointF((self.width() - r - self.doc.width * self._zoom) / 2.0,
-                            (self.height() - r - self.doc.height * self._zoom) / 2.0)
-        self.zoomChanged.emit(self._zoom)
-        self.update()
+        avail_w = max(80.0, self.width() - r - 72.0)
+        avail_h = max(80.0, self.height() - r - 72.0)
+        z = max(0.05, min(avail_w / max(1, self.doc.width), avail_h / max(1, self.doc.height), 4.0))
+        pan = QPointF((self.width() - r - self.doc.width * z) / 2.0, (self.height() - r - self.doc.height * z) / 2.0)
+        if animate and preferences.current().smooth_canvas_zoom and animations.motion_enabled():
+            self._target_zoom = z
+            self._target_pan = pan
+            self._zoom_anim_active = True
+            if not self._zoom_timer.isActive():
+                self._zoom_timer.start()
+        else:
+            self._zoom_anim_active = False
+            self._zoom_timer.stop()
+            self._zoom = self._target_zoom = z
+            self._pan = self._target_pan = pan
+            self.zoomChanged.emit(self._zoom)
+            self.update()
 
     def fit_rect(self, rect: QRectF) -> None:
         if not self.doc or rect.isEmpty():
@@ -296,9 +402,10 @@ class StudioCanvas(QWidget):
         r = self.ruler_offset
         avail_w = max(80.0, self.width() - r - 80.0)
         avail_h = max(80.0, self.height() - r - 80.0)
-        self._zoom = float(np.clip(min(avail_w / max(1.0, rect.width()), avail_h / max(1.0, rect.height())), 0.05, 32.0))
+        z = float(np.clip(min(avail_w / max(1.0, rect.width()), avail_h / max(1.0, rect.height())), 0.05, 32.0))
         cx, cy = rect.center().x(), rect.center().y()
-        self._pan = QPointF((self.width() - r) / 2.0 - cx * self._zoom, (self.height() - r) / 2.0 - cy * self._zoom)
+        self._zoom = self._target_zoom = z
+        self._pan = self._target_pan = QPointF((self.width() - r) / 2.0 - cx * z, (self.height() - r) / 2.0 - cy * z)
         self.zoomChanged.emit(self._zoom)
         self.update()
 
@@ -318,10 +425,10 @@ class StudioCanvas(QWidget):
                 x, y, w, h = cv2.boundingRect(pts)
                 self.fit_rect(QRectF(x, y, w, h))
                 return
-        self.fit_to_screen()
+        self.fit_to_screen(animate=True)
 
     # ------------------------------------------------------------------
-    # Drag & drop files onto canvas
+    # Drag & drop files onto canvas (with visual feedback!)
     # ------------------------------------------------------------------
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls():
@@ -329,11 +436,19 @@ class StudioCanvas(QWidget):
                 if url.isLocalFile():
                     p = url.toLocalFile().lower()
                     if p.endswith(".lcproj") or any(p.endswith(e) for e in SUPPORTED_INPUT_EXTENSIONS):
+                        self._drag_hover = True
+                        self.update()
                         event.acceptProposedAction()
                         return
         event.ignore()
 
+    def dragLeaveEvent(self, event: QDragLeaveEvent) -> None:
+        self._drag_hover = False
+        self.update()
+
     def dropEvent(self, event: QDropEvent) -> None:
+        self._drag_hover = False
+        self.update()
         for url in event.mimeData().urls():
             if url.isLocalFile():
                 p = url.toLocalFile()
@@ -352,7 +467,8 @@ class StudioCanvas(QWidget):
         if delta == 0:
             return
         factor = math.pow(1.0015, delta)
-        self.set_zoom(self._zoom * factor, event.position())
+        base_z = self._target_zoom if self._zoom_anim_active else self._zoom
+        self.set_zoom(base_z * factor, event.position(), animate=True)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() == Qt.Key.Key_Space and not event.isAutoRepeat():
@@ -376,6 +492,17 @@ class StudioCanvas(QWidget):
         pos = event.position()
         if not self.doc:
             if event.button() == Qt.MouseButton.LeftButton:
+                for rect, action, payload in self._welcome_hits:
+                    if rect.contains(pos):
+                        if action == "new":
+                            self.newDocumentRequested.emit()
+                        elif action == "open":
+                            self.emptyClicked.emit()
+                        elif action == "themes":
+                            self.themeStudioRequested.emit()
+                        elif action == "recent":
+                            self.recentFileClicked.emit(str(payload))
+                        return
                 self.emptyClicked.emit()
             return
 
@@ -405,6 +532,8 @@ class StudioCanvas(QWidget):
         if event.button() == Qt.MouseButton.MiddleButton or (
             self._space_held and event.button() == Qt.MouseButton.LeftButton
         ):
+            self._zoom_anim_active = False
+            self._zoom_timer.stop()
             self._panning = True
             self._pan_last = pos
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
@@ -418,11 +547,20 @@ class StudioCanvas(QWidget):
         pos = event.position()
         self._cursor_widget = pos
         if not self.doc:
+            hit_id = None
+            for rect, action, payload in self._welcome_hits:
+                if rect.contains(pos):
+                    hit_id = f"{action}:{payload}"
+                    break
+            if hit_id != self._hover_hit:
+                self._hover_hit = hit_id
+                self.setCursor(Qt.CursorShape.PointingHandCursor if hit_id else Qt.CursorShape.ArrowCursor)
+                self.update()
             return
+
         doc_pt = self.widget_to_doc(pos)
         self._cursor_doc = doc_pt
 
-        # Emit cursor coordinate & sampled RGBA
         ix, iy = int(math.floor(doc_pt.x())), int(math.floor(doc_pt.y()))
         if 0 <= ix < self.doc.width and 0 <= iy < self.doc.height:
             rgba = self._sample_pixel(ix, iy)
@@ -442,6 +580,7 @@ class StudioCanvas(QWidget):
 
         if self._panning:
             self._pan += pos - self._pan_last
+            self._target_pan = QPointF(self._pan)
             self._pan_last = pos
             self.update()
             return
@@ -484,12 +623,16 @@ class StudioCanvas(QWidget):
     def leaveEvent(self, event) -> None:
         self._cursor_widget = None
         self._cursor_doc = None
+        self._hover_hit = None
         self.update()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._sync_ambient_timer()
 
     def _sample_pixel(self, x: int, y: int) -> tuple[int, int, int, int]:
         if not self.doc:
             return (0, 0, 0, 0)
-        # Fast path: single raster layer at (0, 0)
         if len(self.doc.layers) == 1 and isinstance(self.doc.layers[0], RasterLayer):
             lyr = self.doc.layers[0]
             arr = lyr.rendered()
@@ -513,13 +656,53 @@ class StudioCanvas(QWidget):
     # ------------------------------------------------------------------
     # Painting
     # ------------------------------------------------------------------
+    def _paint_pasteboard_texture(self, painter: QPainter, pal: theme.ThemeSpec) -> None:
+        """Draw an ultra-subtle tactile texture on the outer pasteboard (never on the artwork)."""
+        p = preferences.current()
+        if p.minimal_effects_mode or not p.surface_textures or pal.surface_texture == "none":
+            return
+        w, h = self.width(), self.height()
+        painter.save()
+        if pal.surface_texture == "dots":
+            col = QColor(pal.text_faint)
+            col.setAlpha(30 if pal.dark else 42)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(col)
+            step = 26
+            for y in range(step // 2, h, step):
+                for x in range(step // 2, w, step):
+                    painter.drawEllipse(QPointF(x, y), 1.0, 1.0)
+        elif pal.surface_texture == "grid":
+            col = QColor(pal.accent if pal.dark else pal.border_strong)
+            col.setAlpha(18 if pal.dark else 26)
+            painter.setPen(QPen(col, 1.0))
+            step = 32
+            for x in range(0, w, step):
+                painter.drawLine(x, 0, x, h)
+            for y in range(0, h, step):
+                painter.drawLine(0, y, w, y)
+        elif pal.surface_texture == "grain":
+            # Soft studio vignette feel (fast, zero per-pixel noise overhead)
+            rad = QRadialGradient(w * 0.5, h * 0.45, max(w, h) * 0.72)
+            c_mid = QColor(pal.panel)
+            c_mid.setAlpha(38 if pal.dark else 30)
+            c_out = QColor(pal.pasteboard)
+            c_out.setAlpha(0)
+            rad.setColorAt(0.0, c_mid)
+            rad.setColorAt(1.0, c_out)
+            painter.fillRect(self.rect(), rad)
+        painter.restore()
+
     def paintEvent(self, event) -> None:
         pal = theme.current()
         painter = QPainter(self)
         painter.fillRect(self.rect(), QColor(pal.pasteboard))
+        self._paint_pasteboard_texture(painter, pal)
 
         if not self.doc:
             self._paint_empty(painter)
+            if self._drag_hover:
+                self._paint_drop_overlay(painter)
             painter.end()
             return
 
@@ -530,8 +713,14 @@ class StudioCanvas(QWidget):
 
         doc_rect = self.doc_rect_to_widget(QRectF(0, 0, self.doc.width, self.doc.height))
 
-        # Drop shadow & backdrop
-        painter.fillRect(doc_rect.translated(4, 4), QColor(0, 0, 0, 55))
+        # Soft layered artboard elevation shadow (scaled by theme shadow_intensity)
+        sh = max(0, min(100, pal.shadow_intensity))
+        if sh > 0 and not preferences.current().minimal_effects_mode:
+            for spread, alpha_scale in ((14, 0.16), (7, 0.28), (3, 0.42)):
+                c = QColor(0, 0, 0, int(sh * alpha_scale))
+                painter.fillRect(doc_rect.adjusted(-spread // 2, 2, spread, spread), c)
+
+        # Document backdrop
         if self.backdrop == "white":
             painter.fillRect(doc_rect, QColor("#FFFFFF"))
         elif self.backdrop == "dark":
@@ -539,7 +728,7 @@ class StudioCanvas(QWidget):
         elif self.backdrop == "gray":
             painter.fillRect(doc_rect, QColor("#808080"))
         else:
-            painter.drawTiledPixmap(doc_rect, self._checker)
+            painter.drawTiledPixmap(doc_rect, self._checker_dark if pal.dark else self._checker_light)
 
         # Document transform
         t = QTransform()
@@ -568,14 +757,14 @@ class StudioCanvas(QWidget):
             paint_document(painter, self.doc, smooth=self._zoom < 3.0)
             painter.restore()
 
-        # Optional overlay image (e.g. laser cut/engrave preview or trace overlay)
+        # Optional overlay image
         if self._overlay_qimg is not None:
             painter.save()
             painter.setOpacity(self._overlay_opacity)
             painter.drawImage(doc_rect, self._overlay_qimg)
             painter.restore()
 
-        # Canvas border
+        # Crisp artboard outline
         painter.setPen(QPen(QColor(pal.border_strong), 1.0))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRect(doc_rect)
@@ -590,7 +779,7 @@ class StudioCanvas(QWidget):
         if self.show_guides:
             self._paint_guides(painter)
 
-        # Diagnostic segments (e.g. Laser validator highlights)
+        # Diagnostic segments
         if self._diagnostic_segments:
             for p1, p2, col in self._diagnostic_segments:
                 painter.setPen(QPen(QColor(col), 2.4))
@@ -608,7 +797,35 @@ class StudioCanvas(QWidget):
             painter.restore()
             self._paint_rulers(painter)
 
+        if self._drag_hover:
+            self._paint_drop_overlay(painter)
+
         painter.end()
+
+    def _paint_drop_overlay(self, painter: QPainter) -> None:
+        pal = theme.current()
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        veil = QColor(pal.window)
+        veil.setAlpha(180)
+        painter.fillRect(self.rect(), veil)
+
+        margin = 28
+        rect = QRectF(margin, margin, self.width() - margin * 2, self.height() - margin * 2)
+        accent_bg = QColor(pal.accent)
+        accent_bg.setAlpha(28)
+        painter.setBrush(accent_bg)
+        pen = QPen(QColor(pal.accent), 2.2, Qt.PenStyle.DashLine)
+        painter.setPen(pen)
+        painter.drawRoundedRect(rect, max(10, pal.corner_radius + 4), max(10, pal.corner_radius + 4))
+
+        f = QFont()
+        f.setPointSize(14)
+        f.setBold(True)
+        painter.setFont(f)
+        painter.setPen(QColor(pal.text))
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, "Drop Image, SVG, or .lcproj to Open")
+        painter.restore()
 
     def _paint_grid(self, painter: QPainter, doc_rect: QRectF, step: int, color: QColor) -> None:
         assert self.doc is not None
@@ -635,8 +852,9 @@ class StudioCanvas(QWidget):
             guides.append(self._dragging_guide)
         if not guides:
             return
+        pal = theme.current()
         painter.save()
-        pen = QPen(QColor("#38bdf8"), 1.0, Qt.PenStyle.DashLine)
+        pen = QPen(QColor(pal.accent_secondary), 1.1, Qt.PenStyle.DashLine)
         painter.setPen(pen)
         r = self.ruler_offset
         for g in guides:
@@ -667,9 +885,9 @@ class StudioCanvas(QWidget):
             path.closeSubpath()
         painter.save()
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor("#000000"), 1.2))
+        painter.setPen(QPen(QColor("#000000"), 1.3))
         painter.drawPath(path)
-        dash_pen = QPen(QColor("#FFFFFF"), 1.2)
+        dash_pen = QPen(QColor("#FFFFFF"), 1.3)
         dash_pen.setDashPattern([4, 4])
         dash_pen.setDashOffset(self._ants_phase)
         painter.setPen(dash_pen)
@@ -680,25 +898,21 @@ class StudioCanvas(QWidget):
         pal = theme.current()
         r = RULER_SIZE
         painter.save()
-        painter.fillRect(0, 0, self.width(), r, QColor(pal.panel_alt))
-        painter.fillRect(0, 0, r, self.height(), QColor(pal.panel_alt))
-        painter.setPen(QPen(QColor(pal.border), 1.0))
+        painter.fillRect(0, 0, self.width(), r, QColor(pal.sidebar))
+        painter.fillRect(0, 0, r, self.height(), QColor(pal.sidebar))
+        painter.setPen(QPen(QColor(pal.divider), 1.0))
         painter.drawLine(0, r, self.width(), r)
         painter.drawLine(r, 0, r, self.height())
 
-        # Choose nice tick interval in doc pixels
         raw_step = 70.0 / max(self._zoom, 1e-4)
         exp = 10 ** math.floor(math.log10(max(raw_step, 1e-3)))
-        step = exp * (1 if raw_step / exp < 2 else (2 if raw_step / exp < 5 else 5))
-        step = max(1.0, step)
+        step = max(1.0, exp * (1 if raw_step / exp < 2 else (2 if raw_step / exp < 5 else 5)))
 
         font = QFont()
         font.setPixelSize(9)
         painter.setFont(font)
-        tick_pen = QPen(QColor(pal.text_faint), 1.0)
-        painter.setPen(tick_pen)
+        painter.setPen(QPen(QColor(pal.text_faint), 1.0))
 
-        # Horizontal ruler
         start_x = math.floor(self.widget_to_doc(QPointF(r, 0)).x() / step) * step
         end_x = self.widget_to_doc(QPointF(self.width(), 0)).x()
         x = start_x
@@ -706,10 +920,9 @@ class StudioCanvas(QWidget):
             wx = self.doc_to_widget(QPointF(x, 0)).x()
             if wx >= r:
                 painter.drawLine(QPointF(wx, r - 7), QPointF(wx, r))
-                painter.drawText(QPointF(wx + 2, r - 9), f"{int(round(x))}")
+                painter.drawText(QPointF(wx + 3, r - 10), f"{int(round(x))}")
             x += step
 
-        # Vertical ruler
         start_y = math.floor(self.widget_to_doc(QPointF(0, r)).y() / step) * step
         end_y = self.widget_to_doc(QPointF(0, self.height())).y()
         y = start_y
@@ -718,48 +931,267 @@ class StudioCanvas(QWidget):
             if wy >= r:
                 painter.drawLine(QPointF(r - 7, wy), QPointF(r, wy))
                 painter.save()
-                painter.translate(r - 9, wy + 2)
+                painter.translate(r - 10, wy + 3)
                 painter.rotate(-90)
                 painter.drawText(QPointF(0, 0), f"{int(round(y))}")
                 painter.restore()
             y += step
 
-        # Cursor position indicators on rulers
         if self._cursor_widget is not None:
-            painter.setPen(QPen(QColor(pal.accent), 1.5))
+            painter.setPen(QPen(QColor(pal.accent), 1.6))
             painter.drawLine(QPointF(self._cursor_widget.x(), 0), QPointF(self._cursor_widget.x(), r))
             painter.drawLine(QPointF(0, self._cursor_widget.y()), QPointF(r, self._cursor_widget.y()))
 
-        # Corner square
         painter.fillRect(0, 0, r, r, QColor(pal.panel))
-        painter.setPen(QPen(QColor(pal.border), 1.0))
+        painter.setPen(QPen(QColor(pal.divider), 1.0))
         painter.drawRect(0, 0, r, r)
+        painter.restore()
+
+    # ------------------------------------------------------------------
+    # Atmospheric Studio Empty / Welcome Screen
+    # ------------------------------------------------------------------
+    def _paint_welcome_atmosphere(self, painter: QPainter, pal: theme.ThemeSpec) -> None:
+        p = preferences.current()
+        if p.minimal_effects_mode or pal.background_effect == "none" or not (pal.ambient_glow or p.background_gradients):
+            return
+        w, h = float(self.width()), float(self.height())
+        t = self._ambient_phase
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        eff = pal.background_effect
+        if eff == "ambient_mesh":
+            # Two gentle slow-breathing radial accent orbs
+            x1 = w * (0.28 + 0.06 * math.sin(t))
+            y1 = h * (0.34 + 0.05 * math.cos(t * 0.8))
+            rad1 = QRadialGradient(x1, y1, max(w, h) * 0.45)
+            c1 = QColor(pal.accent)
+            c1.setAlpha(46 if pal.dark else 26)
+            c1_out = QColor(pal.accent)
+            c1_out.setAlpha(0)
+            rad1.setColorAt(0.0, c1)
+            rad1.setColorAt(1.0, c1_out)
+            painter.fillRect(self.rect(), rad1)
+
+            x2 = w * (0.72 + 0.06 * math.cos(t * 0.7))
+            y2 = h * (0.66 + 0.05 * math.sin(t * 0.9))
+            rad2 = QRadialGradient(x2, y2, max(w, h) * 0.44)
+            c2 = QColor(pal.accent_secondary)
+            c2.setAlpha(38 if pal.dark else 22)
+            c2_out = QColor(pal.accent_secondary)
+            c2_out.setAlpha(0)
+            rad2.setColorAt(0.0, c2)
+            rad2.setColorAt(1.0, c2_out)
+            painter.fillRect(self.rect(), rad2)
+
+        elif eff == "aurora_wave":
+            for idx, (col_hex, amp, y_off) in enumerate(
+                ((pal.gradient_start, 36.0, 0.36), (pal.gradient_end, 28.0, 0.62))
+            ):
+                path = QPainterPath()
+                base_y = h * y_off
+                path.moveTo(0, base_y)
+                steps = 24
+                for i in range(steps + 1):
+                    px = (w / steps) * i
+                    py = base_y + math.sin(i * 0.45 + t * (1.0 + idx * 0.35)) * amp
+                    path.lineTo(px, py)
+                path.lineTo(w, h)
+                path.lineTo(0, h)
+                path.closeSubpath()
+                g = QLinearGradient(0, base_y - amp, 0, base_y + h * 0.25)
+                c_top = QColor(col_hex)
+                c_top.setAlpha(34 if pal.dark else 20)
+                c_bot = QColor(col_hex)
+                c_bot.setAlpha(0)
+                g.setColorAt(0.0, c_top)
+                g.setColorAt(1.0, c_bot)
+                painter.fillPath(path, g)
+
+        elif eff == "constellation":
+            pts: list[QPointF] = []
+            for i in range(14):
+                ang = i * 2.39996 + t * 0.14
+                rad = min(w, h) * (0.16 + (i % 5) * 0.085)
+                pts.append(QPointF(w * 0.5 + math.cos(ang) * rad * 1.35, h * 0.5 + math.sin(ang) * rad * 0.9))
+            line_col = QColor(pal.accent_secondary)
+            line_col.setAlpha(34 if pal.dark else 28)
+            painter.setPen(QPen(line_col, 1.0))
+            for i in range(len(pts)):
+                for j in range(i + 1, len(pts)):
+                    dx = pts[i].x() - pts[j].x()
+                    dy = pts[i].y() - pts[j].y()
+                    if dx * dx + dy * dy < 32000:
+                        painter.drawLine(pts[i], pts[j])
+            dot_col = QColor(pal.accent)
+            dot_col.setAlpha(110)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(dot_col)
+            for pt in pts:
+                painter.drawEllipse(pt, 2.5, 2.5)
+
+        elif eff == "dot_field":
+            # Subtle central glow behind dots
+            rad = QRadialGradient(w * 0.5, h * 0.46, max(w, h) * 0.36)
+            c = QColor(pal.accent)
+            c.setAlpha(28 if pal.dark else 16)
+            c0 = QColor(pal.accent)
+            c0.setAlpha(0)
+            rad.setColorAt(0.0, c)
+            rad.setColorAt(1.0, c0)
+            painter.fillRect(self.rect(), rad)
+
         painter.restore()
 
     def _paint_empty(self, painter: QPainter) -> None:
         pal = theme.current()
-        w, h = self.width(), self.height()
-        cw, ch = min(460, w - 60), min(210, h - 60)
+        self._paint_welcome_atmosphere(painter, pal)
+        self._welcome_hits.clear()
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = float(self.width()), float(self.height())
+        recent = [r for r in preferences.current().recent_files if os.path.isfile(r)][:4]
+        cw = min(560.0, max(340.0, w - 64.0))
+        ch = min(400.0 if recent else 310.0, max(250.0, h - 48.0))
         rect = QRectF((w - cw) / 2.0, (h - ch) / 2.0, cw, ch)
-        painter.setBrush(QColor(pal.panel))
-        painter.setPen(QPen(QColor(pal.border_strong), 1.5, Qt.PenStyle.DashLine))
-        painter.drawRoundedRect(rect, 8, 8)
+        rad = max(10, pal.corner_radius + 4)
+
+        # Ambient halo behind card
+        if pal.ambient_glow and preferences.current().ambient_glow and not preferences.current().minimal_effects_mode:
+            halo = QRadialGradient(rect.center(), cw * 0.65)
+            hc = QColor(pal.accent)
+            hc.setAlpha(38 if pal.dark else 20)
+            hc0 = QColor(pal.accent)
+            hc0.setAlpha(0)
+            halo.setColorAt(0.0, hc)
+            halo.setColorAt(1.0, hc0)
+            painter.fillRect(rect.adjusted(-80, -80, 80, 80), halo)
+
+        # Card surface
+        bg = QColor(pal.panel)
+        bg.setAlpha(232 if pal.dark else 246)
+        painter.setBrush(bg)
+        painter.setPen(QPen(QColor(pal.border_strong), 1.0))
+        painter.drawRoundedRect(rect, rad, rad)
+
+        # Top subtle gradient accent stripe
+        if pal.gradient_enabled and preferences.current().background_gradients:
+            stripe_grad = QLinearGradient(rect.left() + 24, 0, rect.right() - 24, 0)
+            stripe_grad.setColorAt(0.0, QColor(pal.gradient_start))
+            stripe_grad.setColorAt(1.0, QColor(pal.gradient_end))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(stripe_grad)
+            painter.drawRoundedRect(QRectF(rect.left() + 24, rect.top() + 1, rect.width() - 48, 2.5), 1.25, 1.25)
+
+        # Studio Emblem badge
+        emblem_rect = QRectF(rect.center().x() - 28, rect.top() + 24, 56, 56)
+        emblem_bg = QColor(pal.accent)
+        emblem_bg.setAlpha(26)
+        painter.setBrush(emblem_bg)
+        painter.setPen(QPen(QColor(pal.accent), 1.2))
+        painter.drawRoundedRect(emblem_rect, 14, 14)
+        pm = icons.pixmap("brand_laser", 30, pal.accent)
+        painter.drawPixmap(int(emblem_rect.center().x() - 15), int(emblem_rect.center().y() - 15), pm)
+
+        # Heading
         f = QFont()
-        f.setPointSize(13)
+        f.setPointSize(15)
         f.setBold(True)
         painter.setFont(f)
         painter.setPen(QColor(pal.text))
-        painter.drawText(QRectF(rect.left(), rect.top() + 52, rect.width(), 30), Qt.AlignmentFlag.AlignCenter,
-                         "Drop an image, SVG, or .lcproj here")
+        painter.drawText(QRectF(rect.left() + 20, rect.top() + 90, rect.width() - 40, 28), Qt.AlignmentFlag.AlignCenter,
+                         "Welcome to LaserCraft Studio")
+
         f2 = QFont()
         f2.setPointSize(10)
         painter.setFont(f2)
         painter.setPen(QColor(pal.text_dim))
-        painter.drawText(QRectF(rect.left() + 16, rect.top() + 92, rect.width() - 32, 24), Qt.AlignmentFlag.AlignCenter,
-                         "Or click anywhere to open a file  •  Ctrl+N for a new canvas")
+        painter.drawText(QRectF(rect.left() + 24, rect.top() + 120, rect.width() - 48, 22), Qt.AlignmentFlag.AlignCenter,
+                         "Drop an image, SVG, or .lcproj project here — or start fresh below")
+
+        # 3 Interactive Action Buttons
+        btn_y = rect.top() + 158
+        btn_h = 38.0
+        gap = 10.0
+        total_w = rect.width() - 56.0
+        btn_w = (total_w - gap * 2) / 3.0
+        actions = [
+            ("new", "New Canvas", "new", True),
+            ("open", "Open File", "open", False),
+            ("themes", "Theme Studio", "palette", False),
+        ]
+        f_btn = QFont()
+        f_btn.setPointSize(9)
+        f_btn.setBold(True)
+        painter.setFont(f_btn)
+        br = max(5, pal.corner_radius)
+
+        for idx, (act_id, label, ic_name, is_primary) in enumerate(actions):
+            bx = rect.left() + 28.0 + idx * (btn_w + gap)
+            brect = QRectF(bx, btn_y, btn_w, btn_h)
+            self._welcome_hits.append((brect, act_id, ""))
+            hovered = self._hover_hit == f"{act_id}:"
+            if is_primary:
+                if pal.gradient_enabled:
+                    g = QLinearGradient(brect.left(), brect.top(), brect.right(), brect.bottom())
+                    g.setColorAt(0.0, QColor(theme.lighten(pal.gradient_start, 0.08) if hovered else pal.gradient_start))
+                    g.setColorAt(1.0, QColor(theme.lighten(pal.gradient_end, 0.08) if hovered else pal.gradient_end))
+                    painter.setBrush(g)
+                else:
+                    painter.setBrush(QColor(pal.accent_hover if hovered else pal.accent))
+                painter.setPen(Qt.PenStyle.NoPen)
+                txt_col = pal.accent_text
+            else:
+                painter.setBrush(QColor(pal.button_hover if hovered else pal.button))
+                painter.setPen(QPen(QColor(pal.accent if hovered else pal.border_strong), 1.0))
+                txt_col = pal.text
+            painter.drawRoundedRect(brect, br, br)
+
+            ic_pm = icons.pixmap(ic_name, 15, txt_col)
+            painter.drawPixmap(int(brect.left() + 12), int(brect.center().y() - 7.5), ic_pm)
+            painter.setPen(QColor(txt_col))
+            painter.drawText(brect.adjusted(30, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
+
+        # Supported formats caption
         f3 = QFont()
-        f3.setPointSize(9)
+        f3.setPointSize(8)
         painter.setFont(f3)
         painter.setPen(QColor(pal.text_faint))
-        painter.drawText(QRectF(rect.left() + 16, rect.top() + 132, rect.width() - 32, 24), Qt.AlignmentFlag.AlignCenter,
-                         "PNG · JPG · WebP · AVIF · TIFF · BMP · GIF · ICO · SVG · RAW · .lcproj")
+        painter.drawText(
+            QRectF(rect.left() + 20, btn_y + btn_h + 16, rect.width() - 40, 20),
+            Qt.AlignmentFlag.AlignCenter,
+            "PNG · JPG · WebP · AVIF · TIFF · BMP · GIF · ICO · SVG · RAW · .lcproj",
+        )
+
+        # Recent files list (if available)
+        if recent:
+            ry = btn_y + btn_h + 44
+            painter.setPen(QPen(QColor(pal.divider), 1.0))
+            painter.drawLine(QPointF(rect.left() + 28, ry - 6), QPointF(rect.right() - 28, ry - 6))
+            f_hdr = QFont()
+            f_hdr.setPointSize(8)
+            f_hdr.setBold(True)
+            painter.setFont(f_hdr)
+            painter.setPen(QColor(pal.text_faint))
+            painter.drawText(QRectF(rect.left() + 28, ry, rect.width() - 56, 16), Qt.AlignmentFlag.AlignLeft, "RECENT FILES")
+            ry += 20
+            f_rec = QFont()
+            f_rec.setPointSize(9)
+            painter.setFont(f_rec)
+            for path in recent:
+                rrect = QRectF(rect.left() + 28, ry, rect.width() - 56, 24)
+                if rrect.bottom() > rect.bottom() - 10:
+                    break
+                self._welcome_hits.append((rrect, "recent", path))
+                hov = self._hover_hit == f"recent:{path}"
+                if hov:
+                    painter.setBrush(QColor(pal.field_hover))
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.drawRoundedRect(rrect, 4, 4)
+                painter.setPen(QColor(pal.accent if hov else pal.text))
+                painter.drawText(rrect.adjusted(8, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                                 os.path.basename(path))
+                ry += 26
+
+        painter.restore()

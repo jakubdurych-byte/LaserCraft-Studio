@@ -1,8 +1,7 @@
-"""Built-in monochrome stroke icon set, tinted to the active theme.
+"""Built-in monochrome stroke icon set, tinted dynamically to the active theme.
 
-Icons are tiny inline SVGs on a 24x24 grid (stroke-based, 1.6px), rendered through
-QSvgRenderer so they stay crisp at any DPI. Use :func:`icon` everywhere for consistency.
-Feature modules may add icons at import time with :func:`register_icon`.
+All icons follow one unified geometric stroke style (24×24 viewBox, 1.65px rounded stroke)
+rendered via QSvgRenderer for razor-sharp rendering at every DPI and icon size.
 """
 
 from __future__ import annotations
@@ -13,22 +12,22 @@ from PyQt6.QtSvg import QSvgRenderer
 
 from . import theme
 
-# Each entry is the inner SVG markup. "C" is replaced by the tint color.
+# Each entry is the inner SVG markup on a 24×24 grid. "C" is replaced by the active tint color.
 _ICONS: dict[str, str] = {
     # --- tools -----------------------------------------------------------
-    "select": '<path d="M5 3l14 8-6 1.6L10 19z" fill="C" fill-opacity=".15"/>',
+    "select": '<path d="M5 3l14 8-6 1.6L10 19z" fill="C" fill-opacity=".16"/>',
     "direct_select": '<path d="M5 3l14 8-6 1.6L10 19z"/><circle cx="17.5" cy="18.5" r="2" fill="C"/>',
     "hand": '<path d="M8 12V6.5a1.5 1.5 0 013 0V11m0-5.5V4.5a1.5 1.5 0 013 0V11m0-5a1.5 1.5 0 013 0v5m0-2.5a1.5 1.5 0 013 0V14a7 7 0 01-7 7h-1a7 7 0 01-5.5-2.7L4 15.5a1.6 1.6 0 012.4-2.1L8 15"/>',
     "zoom": '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/>',
     "zoom_in": '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M8 10.5h5M10.5 8v5"/>',
     "zoom_out": '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M8 10.5h5"/>',
     "move": '<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>',
-    "marquee_rect": '<rect x="4" y="5" width="16" height="14" rx="1" stroke-dasharray="3 2.4"/>',
+    "marquee_rect": '<rect x="4" y="5" width="16" height="14" rx="1.5" stroke-dasharray="3 2.4"/>',
     "marquee_ellipse": '<ellipse cx="12" cy="12" rx="8.5" ry="6.5" stroke-dasharray="3 2.4"/>',
     "lasso": '<path d="M7 17c-2.5-1.3-4-3.4-4-5.8C3 7.2 7 4 12 4s9 3.2 9 7.2-4 7.2-9 7.2c-1 0-2-.1-2.9-.4"/><circle cx="7.5" cy="18" r="1.6"/><path d="M7 19.5c0 1.2-.6 2-1.6 2.5"/>',
     "polygon_lasso": '<path d="M4 8l7-4 9 5-3 9-9 1z" stroke-dasharray="3 2.4"/>',
     "wand": '<path d="M4 20L15 9M13.5 7.5l3 3"/><path d="M18 3v3M16.5 4.5h3M20.5 9v2M19.5 10h2M9 3v2M8 4h2"/>',
-    "object_select": '<rect x="3.5" y="3.5" width="17" height="17" rx="1.5" stroke-dasharray="3 2.4"/><path d="M8 16c1-3 2.4-6 4-6s3 3 4 6z" fill="C" fill-opacity=".2"/>',
+    "object_select": '<rect x="3.5" y="3.5" width="17" height="17" rx="1.5" stroke-dasharray="3 2.4"/><path d="M8 16c1-3 2.4-6 4-6s3 3 4 6z" fill="C" fill-opacity=".22"/>',
     "brush": '<path d="M19.5 3.5l-9 9M9 13c-2 0-4 1.5-4 4 0 1.5-.7 2.6-2 3 4 .7 8-.5 8-4.5z"/><path d="M12 11.5l1.5 1.5"/>',
     "pencil": '<path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 013 3L8 19z"/><path d="M14.5 6.5l3 3"/>',
     "eraser": '<path d="M8.5 20H20M4.6 15.4l9.9-9.9a2 2 0 012.8 0l2.2 2.2a2 2 0 010 2.8L11 19.1a3 3 0 01-2 .9H8.3a3 3 0 01-2.1-.9l-1.6-1.6a1.5 1.5 0 010-2.1z"/><path d="M9.5 10.5l5 5"/>',
@@ -37,7 +36,7 @@ _ICONS: dict[str, str] = {
     "pen": '<path d="M12 19l7-7 2 2-7 7zM18 13l-1.5-7.5L3 2l3.5 13.5L14 17zM3 2l7.6 7.6"/><circle cx="11" cy="11" r="2"/>',
     "freehand": '<path d="M3 17c3-6 5-9 7-9s1 6 3 6 3-7 5-7 2 3 3 4"/>',
     "line": '<path d="M5 19L19 5"/><circle cx="5" cy="19" r="1.5" fill="C"/><circle cx="19" cy="5" r="1.5" fill="C"/>',
-    "rect": '<rect x="4" y="5" width="16" height="14" rx="1"/>',
+    "rect": '<rect x="4" y="5" width="16" height="14" rx="1.5"/>',
     "rounded_rect": '<rect x="4" y="5" width="16" height="14" rx="4.5"/>',
     "ellipse": '<ellipse cx="12" cy="12" rx="8.5" ry="7"/>',
     "polygon": '<path d="M12 3l8.5 6.2-3.2 10H6.7L3.5 9.2z"/>',
@@ -68,13 +67,15 @@ _ICONS: dict[str, str] = {
     "minus": '<path d="M5 12h14"/>',
     "close": '<path d="M6 6l12 12M18 6L6 18"/>',
     "check": '<path d="M5 12.5l4.5 4.5L19 7"/>',
+    "check_circle": '<circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.8-5"/>',
     "settings": '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>',
     "info": '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
     "warning": '<path d="M12 3L2 20h20z"/><path d="M12 10v4.5M12 17v.5"/>',
     "error": '<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>',
     "play": '<path d="M7 4l13 8-13 8z"/>',
-    "stop": '<rect x="6" y="6" width="12" height="12" rx="1"/>',
+    "stop": '<rect x="6" y="6" width="12" height="12" rx="1.5"/>',
     "refresh": '<path d="M20 11a8 8 0 10-2.3 5.7M20 4v7h-7"/>',
+    "reset": '<path d="M4 12a8 8 0 102.3-5.7M4 4v5h5"/>',
     "search": '<circle cx="11" cy="11" r="7"/><path d="M16 16l5 5"/>',
     "chevron_down": '<path d="M6 9l6 6 6-6"/>',
     "chevron_right": '<path d="M9 6l6 6-6 6"/>',
@@ -86,10 +87,29 @@ _ICONS: dict[str, str] = {
     "unlink": '<path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1M3 3l18 18"/>',
     "folder": '<path d="M3 6a2 2 0 012-2h4l2 2h8a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>',
     "file": '<path d="M14 3H6a1 1 0 00-1 1v16a1 1 0 001 1h12a1 1 0 001-1V8z"/><path d="M14 3v5h5"/>',
+    # --- Studio 2.1 Theme Studio, Preferences, Workspace & Toolbar Icons ---
+    "sun": '<circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M2 12h2.5M19.5 12H22M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/>',
+    "moon": '<path d="M20 14.5A8 8 0 119.5 4a6.5 6.5 0 0010.5 10.5z"/>',
+    "monitor": '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+    "dice": '<rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="8.5" cy="8.5" r="1.2" fill="C"/><circle cx="15.5" cy="8.5" r="1.2" fill="C"/><circle cx="12" cy="12" r="1.2" fill="C"/><circle cx="8.5" cy="15.5" r="1.2" fill="C"/><circle cx="15.5" cy="15.5" r="1.2" fill="C"/>',
+    "layout": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/>',
+    "sidebar_right": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
+    "toolbar": '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5v14M5.5 9h.01M5.5 12h.01M5.5 15h.01"/>',
+    "typography": '<path d="M4 7V5h16v2M12 5v14M8.5 19h7"/>',
+    "motion": '<path d="M5 17c3-9 7-11 14-10"/><circle cx="18" cy="7" r="2.2" fill="C"/><path d="M3 12h4M4 16h3" stroke-opacity=".5"/>',
+    "accessibility": '<circle cx="12" cy="5.5" r="2"/><path d="M5 9.5h14M12 9.5v4.5m0 0l-3.5 6M12 14l3.5 6"/>',
+    "gauge": '<path d="M4.5 17A8.5 8.5 0 1119.5 17"/><path d="M12 13l4-4"/><circle cx="12" cy="13" r="1.5" fill="C"/>',
+    "sliders": '<path d="M4 7h4M12 7h8M4 12h10M18 12h2M4 17h6M14 17h6"/><circle cx="10" cy="7" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="12" cy="17" r="2"/>',
+    "swatch": '<path d="M5 4h5a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z"/><path d="M12 8.5l4.3-2.5a2 2 0 012.7.7l2 3.5a2 2 0 01-.7 2.7L12 18"/><circle cx="7.5" cy="16.5" r="1" fill="C"/>',
+    "brand_laser": '<polygon points="12,2.5 20.5,7.3 20.5,16.7 12,21.5 3.5,16.7 3.5,7.3" fill="C" fill-opacity=".14"/><path d="M12 6.5v5.5l4.5 2.5M12 12L7.5 14.5"/><circle cx="12" cy="12" r="2" fill="C"/>',
+    "keyboard": '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M10 10h.01M13 10h.01M16 10h.01M8 14h8"/>',
+    "dock": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 15h18"/>',
+    "separator_line": '<path d="M4 12h16" stroke-dasharray="3 3"/>',
+    "clock": '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     # --- layers ---------------------------------------------------------
     "layers": '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5M3 16.5l9 5 9-5"/>',
     "layer_raster": '<rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><circle cx="9" cy="10" r="1.7"/><path d="M4 18l5.5-5 4 3.5 2.5-2 4.5 4"/>',
-    "layer_vector": '<path d="M5 18C7 9 17 9 19 18"/><rect x="3" y="16.5" width="4" height="4"/><rect x="17" y="16.5" width="4" height="4"/><path d="M12 7v4M9 5h6" /><circle cx="12" cy="5" r="1.5" fill="C"/>',
+    "layer_vector": '<path d="M5 18C7 9 17 9 19 18"/><rect x="3" y="16.5" width="4" height="4"/><rect x="17" y="16.5" width="4" height="4"/><path d="M12 7v4M9 5h6"/><circle cx="12" cy="5" r="1.5" fill="C"/>',
     "layer_group": '<path d="M3 6a2 2 0 012-2h4l2 2h8a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>',
     "eye": '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
     "eye_off": '<path d="M3 3l18 18M10.6 5.1A10 10 0 0112 5c6.5 0 10 7 10 7a17 17 0 01-3 3.9M6.6 6.6C3.8 8.4 2 12 2 12s3.5 7 10 7a9.6 9.6 0 004.4-1.1M9.9 9.9a3 3 0 004.2 4.2"/>',
@@ -119,7 +139,7 @@ _ICONS: dict[str, str] = {
     "transform": '<rect x="5" y="5" width="14" height="14"/><rect x="3" y="3" width="4" height="4" fill="C"/><rect x="17" y="3" width="4" height="4" fill="C"/><rect x="3" y="17" width="4" height="4" fill="C"/><rect x="17" y="17" width="4" height="4" fill="C"/>',
     "resize": '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
     "canvas_size": '<rect x="6" y="6" width="12" height="12" rx="1"/><path d="M3 3l3 3M21 3l-3 3M3 21l3-3M21 21l-3-3"/>',
-    "straighten": '<path d="M3 17h18" /><path d="M5 13l14-4" stroke-dasharray="2 2"/><path d="M8 20a6 6 0 01-1-6"/>',
+    "straighten": '<path d="M3 17h18"/><path d="M5 13l14-4" stroke-dasharray="2 2"/><path d="M8 20a6 6 0 01-1-6"/>',
     "perspective": '<path d="M6 4h12l3 16H3z"/><path d="M12 4v16M4.5 12h15" stroke-opacity=".5"/>',
     # --- view -------------------------------------------------------------
     "grid": '<path d="M3 9h18M3 15h18M9 3v18M15 3v18"/><rect x="3" y="3" width="18" height="18" rx="1.5"/>',
@@ -165,7 +185,7 @@ _ICONS: dict[str, str] = {
     "feather": '<path d="M20.2 3.8a6 6 0 00-8.5 0L5 10.5V19h8.5l6.7-6.7a6 6 0 000-8.5zM16 8L2 22M17.5 15H9"/>',
     "deselect": '<rect x="3" y="3" width="18" height="18" rx="1.5" stroke-dasharray="3 2"/><path d="M8 8l8 8M16 8l-8 8"/>',
     "select_all": '<rect x="3" y="3" width="18" height="18" rx="1.5" stroke-dasharray="3 2"/><rect x="7" y="7" width="10" height="10" fill="C" fill-opacity=".3"/>',
-    "path_cleanup": '<path d="M3 18c3-7 5 2 8-4s5 1 10-6"/><path d="M15 21l6-6" /><path d="M14 16l5 5" />',
+    "path_cleanup": '<path d="M3 18c3-7 5 2 8-4s5 1 10-6"/><path d="M15 21l6-6"/><path d="M14 16l5 5"/>',
     "optimize": '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
     "power": '<path d="M12 3v9M6.3 6.3a8 8 0 1011.4 0"/>',
 }
@@ -174,7 +194,7 @@ _cache: dict[tuple[str, str, int], QPixmap] = {}
 
 
 def register_icon(name: str, inner_svg: str) -> None:
-    """Add/override an icon (24x24 grid, use 'C' as the color placeholder)."""
+    """Add or override an icon (24×24 grid, use 'C' as color placeholder)."""
     _ICONS[name] = inner_svg
 
 
@@ -182,11 +202,11 @@ def has_icon(name: str) -> bool:
     return name in _ICONS
 
 
-def svg_markup(name: str, color: str) -> str:
+def svg_markup(name: str, color: str, stroke_width: float = 1.65) -> str:
     inner = _ICONS.get(name, _ICONS["file"]).replace('"C"', f'"{color}"')
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
-        f'stroke="{color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{inner}</svg>'
+        f'stroke="{color}" stroke-width="{stroke_width}" stroke-linecap="round" stroke-linejoin="round">{inner}</svg>'
     )
 
 
@@ -199,6 +219,7 @@ def pixmap(name: str, size: int = 18, color: str | None = None) -> QPixmap:
         pm = QPixmap(size, size)
         pm.fill(Qt.GlobalColor.transparent)
         p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         renderer.render(p, QRectF(0, 0, size, size))
         p.end()
         _cache[key] = pm
@@ -206,25 +227,35 @@ def pixmap(name: str, size: int = 18, color: str | None = None) -> QPixmap:
 
 
 class _ThemedIconEngine(QIconEngine):
-    """Icon engine that renders with the *current* theme colors at paint time."""
+    """Icon engine that resolves semantic or theme colors live at paint time."""
 
     def __init__(self, name: str, color: str | None = None) -> None:
         super().__init__()
         self.name = name
         self.color = color
 
-    def paint(self, painter: QPainter, rect, mode, state) -> None:  # noqa: N802 (Qt API)
+    def _resolve_color(self, mode: QIcon.Mode, state: QIcon.State) -> str:
         pal = theme.current()
         if self.color:
-            color = self.color
-        elif mode == QIcon.Mode.Disabled:
-            color = pal.text_faint
-        elif mode == QIcon.Mode.Selected or state == QIcon.State.On:
-            color = pal.text
-        else:
-            color = pal.text_dim if mode != QIcon.Mode.Active else pal.text
+            # Support dynamic semantic tokens like "accent", "accent_text", "danger"
+            if not self.color.startswith("#") and hasattr(pal, self.color):
+                return str(getattr(pal, self.color))
+            return self.color
+        if mode == QIcon.Mode.Disabled:
+            return pal.text_faint
+        if state == QIcon.State.On:
+            return pal.accent
+        if mode in (QIcon.Mode.Selected, QIcon.Mode.Active):
+            return pal.text
+        return pal.text_dim
+
+    def paint(self, painter: QPainter, rect, mode, state) -> None:  # noqa: N802 (Qt API)
+        color = self._resolve_color(mode, state)
         renderer = QSvgRenderer(QByteArray(svg_markup(self.name, color).encode()))
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         renderer.render(painter, QRectF(rect))
+        painter.restore()
 
     def pixmap(self, size: QSize, mode, state) -> QPixmap:  # noqa: N802
         pm = QPixmap(size)
@@ -239,7 +270,7 @@ class _ThemedIconEngine(QIconEngine):
 
 
 def icon(name: str, color: str | None = None) -> QIcon:
-    """Theme-aware icon. Pass ``color`` to force a fixed tint (e.g. accent)."""
+    """Theme-aware icon. ``color`` may be a hex string or a ThemeSpec token like ``'accent_text'``."""
     return QIcon(_ThemedIconEngine(name, color))
 
 

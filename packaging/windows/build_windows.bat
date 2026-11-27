@@ -3,7 +3,7 @@ setlocal enabledelayedexpansion
 cd /d "%~dp0\..\.."
 
 echo ========================================================
-echo  Building Standalone LaserCraft Studio 2.0 for Windows
+echo  Building Standalone LaserCraft Studio for Windows
 echo ========================================================
 
 if not exist ".venv\Scripts\python.exe" (
@@ -26,16 +26,18 @@ if errorlevel 1 (
 echo.
 echo Standalone portable app created at: dist\LaserCraftStudio\LaserCraftStudio.exe
 
+for /f "delims=" %%v in ('python -c "import lasercraft; print(lasercraft.__version__)"') do set APP_VER=%%v
+
 where iscc >nul 2>&1
 if %errorlevel%==0 (
     echo.
     echo Building Windows Installer via Inno Setup...
-    iscc packaging\windows\installer.iss
-    echo Installer ready in dist\LaserCraftStudio-Setup-2.0.0.exe
+    iscc "/DMyAppVersion=%APP_VER%" packaging\windows\installer.iss
+    echo Installer ready in dist\LaserCraftStudio-Setup-%APP_VER%.exe
 ) else (
     echo.
     echo [Optional] Install Inno Setup 6 (https://jrsoftware.org/isinfo.php)
-    echo and re-run this script to generate LaserCraftStudio-Setup-2.0.0.exe.
+    echo and re-run this script to generate LaserCraftStudio-Setup-%APP_VER%.exe.
 )
 
 echo.

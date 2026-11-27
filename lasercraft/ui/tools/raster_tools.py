@@ -301,7 +301,7 @@ class LassoSelectTool(_BaseSelectionTool):
     def paint_overlay(self, painter: QPainter) -> None:
         if len(self._pts) >= 2:
             poly = QPolygonF([self.canvas.doc_to_widget(QPointF(x, y)) for x, y in self._pts])
-            painter.setPen(QPen(QColor("#facc15"), 1.6, Qt.PenStyle.DashLine))
+            painter.setPen(QPen(QColor(theme.current().warning), 1.6, Qt.PenStyle.DashLine))
             painter.drawPolyline(poly)
 
 
@@ -377,9 +377,9 @@ class PolygonSelectTool(_BaseSelectionTool):
         pts = [self.canvas.doc_to_widget(QPointF(x, y)) for x, y in self._pts]
         if self._hover is not None:
             pts.append(self.canvas.doc_to_widget(self._hover))
-        painter.setPen(QPen(QColor("#facc15"), 1.6, Qt.PenStyle.DashLine))
+        painter.setPen(QPen(QColor(theme.current().warning), 1.6, Qt.PenStyle.DashLine))
         painter.drawPolyline(QPolygonF(pts))
-        painter.setBrush(QColor("#facc15"))
+        painter.setBrush(QColor(theme.current().warning))
         for p in pts[:-1]:
             painter.drawEllipse(p, 3.0, 3.0)
 
@@ -515,7 +515,7 @@ class BrushSelectTool(_BaseSelectionTool):
         if self.canvas._cursor_doc is not None:
             pt = self.canvas.doc_to_widget(self.canvas._cursor_doc)
             rad = max(2.0, (self.size / 2.0) * self.canvas.zoom)
-            painter.setPen(QPen(QColor("#facc15"), 1.4))
+            painter.setPen(QPen(QColor(theme.current().warning), 1.4))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawEllipse(pt, rad, rad)
 
@@ -630,7 +630,8 @@ class BrushTool(CanvasTool):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QPen(QColor(0, 0, 0, 180), 2.2))
             painter.drawEllipse(pt, rad, rad)
-            painter.setPen(QPen(QColor("#ef4444" if self.eraser else "#38bdf8"), 1.2))
+            pal = theme.current()
+            painter.setPen(QPen(QColor(pal.danger if self.eraser else pal.accent_secondary), 1.3))
             painter.drawEllipse(pt, rad, rad)
 
     def build_options_widget(self) -> QWidget:

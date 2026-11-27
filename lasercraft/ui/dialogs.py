@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -34,37 +35,71 @@ from lasercraft.io.formats import (
     format_output_name,
     preview_export_bytes,
 )
-from lasercraft.ui import theme
-from lasercraft.ui.widgets.common import ColorButton, SliderRow, button, combo, hbox, hint
+from lasercraft.ui import animations, icons, preferences, theme
+from lasercraft.ui.widgets.common import ColorButton, SliderRow, button, combo, hbox, hint, separator
+
+
+def _dialog_header(icon_name: str, title: str, subtitle: str) -> QWidget:
+    hdr = QWidget()
+    hdr.setObjectName("WorkspaceBar")
+    lay = QHBoxLayout(hdr)
+    lay.setContentsMargins(16, 12, 16, 12)
+    lay.setSpacing(10)
+    ic = QLabel()
+    ic.setPixmap(icons.pixmap(icon_name, 20, theme.current().accent))
+    lay.addWidget(ic)
+    tb = QVBoxLayout()
+    tb.setSpacing(1)
+    t = QLabel(title)
+    t.setObjectName("SubHeading")
+    tb.addWidget(t)
+    tb.addWidget(hint(subtitle))
+    lay.addLayout(tb, 1)
+    return hdr
 
 
 class NewDocumentDialog(QDialog):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("New Document")
-        self.resize(380, 260)
-        lay = QVBoxLayout(self)
+        self.resize(420, 340)
+        p = preferences.current()
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(_dialog_header("new", "New Document", "Create a crisp raster, vector, or laser-bed artboard."))
+
+        body = QWidget()
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(18, 14, 18, 14)
+        lay.setSpacing(10)
         form = QFormLayout()
+        form.setSpacing(8)
 
         self.ed_name = QLineEdit("Untitled")
-        self.cmb_preset = combo([
-            ("Full HD (1920 × 1080)", (1920, 1080, 96)),
-            ("Square Social (1080 × 1080)", (1080, 1080, 96)),
-            ("Laser Bed 300×200 mm (96 DPI)", (1134, 756, 96)),
-            ("A4 Print (2480 × 3508 @ 300 DPI)", (2480, 3508, 300)),
-            ("Icon Canvas (512 × 512)", (512, 512, 96)),
-        ], (1920, 1080, 96), self._on_preset)
+        self.cmb_preset = combo(
+            [
+                ("Full HD (1920 × 1080)", (1920, 1080, 96)),
+                ("Square Social (1080 × 1080)", (1080, 1080, 96)),
+                ("Laser Bed 300×200 mm (96 DPI)", (1134, 756, 96)),
+                ("A4 Print (2480 × 3508 @ 300 DPI)", (2480, 3508, 300)),
+                ("Icon Canvas (512 × 512)", (512, 512, 96)),
+            ],
+            (p.default_doc_width, p.default_doc_height, p.default_doc_dpi),
+            self._on_preset,
+        )
         self.sp_w = QSpinBox()
         self.sp_w.setRange(16, 16384)
-        self.sp_w.setValue(1920)
+        self.sp_w.setValue(p.default_doc_width)
         self.sp_w.setSuffix(" px")
         self.sp_h = QSpinBox()
         self.sp_h.setRange(16, 16384)
-        self.sp_h.setValue(1080)
+        self.sp_h.setValue(p.default_doc_height)
         self.sp_h.setSuffix(" px")
         self.sp_dpi = QSpinBox()
         self.sp_dpi.setRange(72, 1200)
-        self.sp_dpi.setValue(96)
+        self.sp_dpi.setValue(p.default_doc_dpi)
         self.cmb_bg = combo([("Transparent", None), ("White", (255, 255, 255, 255)), ("Black", (0, 0, 0, 255))], None)
 
         form.addRow("Name:", self.ed_name)
@@ -74,11 +109,17 @@ class NewDocumentDialog(QDialog):
         form.addRow("DPI:", self.sp_dpi)
         form.addRow("Background:", self.cmb_bg)
         lay.addLayout(form)
+        root.addWidget(body, 1)
 
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        btns.accepted.connect(self.accept)
-        btns.rejected.connect(self.reject)
-        lay.addWidget(btns)
+        footer = QWidget()
+        footer.setObjectName("DialogFooter")
+        fl = QHBoxLayout(footer)
+        fl.setContentsMargins(16, 10, 16, 10)
+        fl.addStretch(1)
+        fl.addWidget(button("Cancel", on_click=self.reject))
+        fl.addWidget(button("Create Canvas", "check", self.accept, primary=True))
+        root.addWidget(footer)
+        animations.animate_dialog_open(self)
 
     def _on_preset(self, val) -> None:
         if val:
@@ -109,8 +150,8 @@ class ExportDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Export & Convert Image")
-        self.resize(740, 520)
+        self.setWindowTitle("Export & Convert")
+        self.resize(800, 560)
         self._rgba = rgba
         self._stem = stem
         self._default_dir = default_dir
@@ -118,15 +159,28 @@ class ExportDialog(QDialog):
         self._svg_content = svg_content
         self.exported_path: str | None = None
 
-        root = QHBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        outer.addWidget(_dialog_header("export", "Export & Convert Artwork", "Preview quality, file size, color profile, and output naming before exporting."))
 
-        # Left: Preview
+        body = QWidget()
+        root = QHBoxLayout(body)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(16)
+
+        # Left: Preview surface (fully token-styled, zero hardcoded hex!)
         left = QVBoxLayout()
+        left.setSpacing(8)
+        preview_card = QFrame()
+        preview_card.setObjectName("SurfaceSubtle")
+        pcl = QVBoxLayout(preview_card)
+        pcl.setContentsMargins(10, 10, 10, 10)
         self.lbl_preview = QLabel("Preview")
         self.lbl_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_preview.setMinimumSize(300, 300)
-        self.lbl_preview.setStyleSheet("border: 1px solid #3f424a; background: #1a1b1f;")
-        left.addWidget(self.lbl_preview, 1)
+        pcl.addWidget(self.lbl_preview, 1)
+        left.addWidget(preview_card, 1)
         self.lbl_info = hint("")
         left.addWidget(self.lbl_info)
         left.addWidget(button("Refresh Preview & File Size", "refresh", self._update_preview))
@@ -135,6 +189,7 @@ class ExportDialog(QDialog):
         # Right: Controls
         right = QVBoxLayout()
         form = QFormLayout()
+        form.setSpacing(7)
 
         self.cmb_preset = combo([("Custom", None)] + [(k, k) for k in EXPORT_PRESETS], None, self._apply_preset)
         form.addRow("Export Preset:", self.cmb_preset)
@@ -177,16 +232,21 @@ class ExportDialog(QDialog):
 
         right.addLayout(form)
         right.addStretch(1)
+        root.addLayout(right, 1)
+        outer.addWidget(body, 1)
 
-        btns = QHBoxLayout()
+        footer = QWidget()
+        footer.setObjectName("DialogFooter")
+        btns = QHBoxLayout(footer)
+        btns.setContentsMargins(16, 10, 16, 10)
         btns.addStretch(1)
         btns.addWidget(button("Cancel", on_click=self.reject))
         btns.addWidget(button("Export File...", "export", self._do_export, primary=True))
-        right.addLayout(btns)
-        root.addLayout(right, 1)
+        outer.addWidget(footer)
 
         self._show_rgba(rgba)
         self.lbl_info.setText(f"Source: {rgba.shape[1]} × {rgba.shape[0]} px")
+        animations.animate_dialog_open(self)
 
     def _show_rgba(self, arr: np.ndarray) -> None:
         pm = QPixmap.fromImage(qimage_from_rgba(arr))
@@ -259,10 +319,20 @@ class ResizeDialog(QDialog):
     def __init__(self, title: str, width: int, height: int, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle(title)
+        self.resize(360, 230)
         self._ratio = width / max(1, height)
         self._sync = False
-        lay = QVBoxLayout(self)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(_dialog_header("resize", title, "Enter new dimensions in pixels."))
+
+        body = QWidget()
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(18, 14, 18, 14)
         form = QFormLayout()
+        form.setSpacing(8)
         self.sp_w = QSpinBox()
         self.sp_w.setRange(1, 16384)
         self.sp_w.setValue(width)
@@ -279,10 +349,17 @@ class ResizeDialog(QDialog):
         form.addRow("Height:", self.sp_h)
         form.addRow(self.chk_lock)
         lay.addLayout(form)
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        btns.accepted.connect(self.accept)
-        btns.rejected.connect(self.reject)
-        lay.addWidget(btns)
+        root.addWidget(body, 1)
+
+        footer = QWidget()
+        footer.setObjectName("DialogFooter")
+        fl = QHBoxLayout(footer)
+        fl.setContentsMargins(16, 10, 16, 10)
+        fl.addStretch(1)
+        fl.addWidget(button("Cancel", on_click=self.reject))
+        fl.addWidget(button("Apply", "check", self.accept, primary=True))
+        root.addWidget(footer)
+        animations.animate_dialog_open(self)
 
     def _w_changed(self, w: int) -> None:
         if not self._sync and self.chk_lock.isChecked():
@@ -301,7 +378,15 @@ class RotateStraightenDialog(QDialog):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Rotate / Straighten")
-        lay = QVBoxLayout(self)
+        self.resize(360, 210)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(_dialog_header("straighten", "Rotate & Straighten", "Fine-tune image angle with optional corner auto-crop."))
+
+        body = QWidget()
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(18, 14, 18, 14)
         form = QFormLayout()
         self.sp_angle = QDoubleSpinBox()
         self.sp_angle.setRange(-180.0, 180.0)
@@ -312,13 +397,22 @@ class RotateStraightenDialog(QDialog):
         form.addRow("Angle:", self.sp_angle)
         form.addRow(self.chk_crop)
         lay.addLayout(form)
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        btns.accepted.connect(self.accept)
-        btns.rejected.connect(self.reject)
-        lay.addWidget(btns)
+        root.addWidget(body, 1)
+
+        footer = QWidget()
+        footer.setObjectName("DialogFooter")
+        fl = QHBoxLayout(footer)
+        fl.setContentsMargins(16, 10, 16, 10)
+        fl.addStretch(1)
+        fl.addWidget(button("Cancel", on_click=self.reject))
+        fl.addWidget(button("Apply Rotation", "check", self.accept, primary=True))
+        root.addWidget(footer)
+        animations.animate_dialog_open(self)
 
 
 class PreferencesDialog(QDialog):
+    """Backward-compatible lightweight Preferences dialog wrapper."""
+
     def __init__(self, current_theme: str, font_px: int, grid_spacing: int, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Preferences")
@@ -326,7 +420,7 @@ class PreferencesDialog(QDialog):
         form = QFormLayout()
         self.cmb_theme = combo([(p.name, k) for k, p in theme.THEMES.items()], current_theme)
         self.sp_font = QSpinBox()
-        self.sp_font.setRange(10, 16)
+        self.sp_font.setRange(9, 18)
         self.sp_font.setValue(font_px)
         self.sp_font.setSuffix(" px")
         self.sp_grid = QSpinBox()
