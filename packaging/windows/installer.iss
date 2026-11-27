@@ -2,7 +2,9 @@
 ; Build with: iscc packaging\windows\installer.iss
 
 #define MyAppName "LaserCraft Studio"
-#define MyAppVersion "2.0.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "2.0.0"
+#endif
 #define MyAppPublisher "LaserCraft Studio"
 #define MyAppExeName "LaserCraftStudio.exe"
 #define MyAppAssocName "LaserCraft Studio Project"

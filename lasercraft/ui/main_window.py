@@ -125,6 +125,8 @@ class LaserCraftWindow(QMainWindow):
         self._autosave_timer.start()
 
         QTimer.singleShot(200, self._check_recovery)
+        if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            QTimer.singleShot(3000, lambda: self.check_updates(silent=True))
 
     # ------------------------------------------------------------------
     # UI Construction
@@ -367,6 +369,11 @@ class LaserCraftWindow(QMainWindow):
         m_ws.addSeparator()
         for k, pal in theme.THEMES.items():
             self._act(m_ws, f"Theme: {pal.name}", None, "theme", lambda tk=k: self.apply_theme(tk, self._font_px))
+
+        # Help & Updates
+        m_help = mb.addMenu("&Help")
+        self._act(m_help, "Check for Updates...", None, "download", lambda: self.check_updates(silent=False))
+        self._act(m_help, f"About {APP_NAME}", None, "info", self._show_about)
 
     def _act(self, menu, text: str, shortcut: str | None, icon_name: str | None, fn: Callable) -> QAction:
         a = QAction(icons.icon(icon_name) if icon_name else icons.icon("file"), text, self)
@@ -811,6 +818,69 @@ class LaserCraftWindow(QMainWindow):
                 os.remove(p)
             except OSError:
                 pass
+
+    def _show_about(self) -> None:
+        QMessageBox.about(
+            self,
+            f"About {APP_NAME}",
+            f"<h3>{APP_NAME} {__version__}</h3>"
+            "<p>Professional Graphics, Raster, Vector & Laser Preparation Suite.</p>"
+            "<p>Offline-first · PyQt6 · OpenCV · BRIA RMBG-1.4 · Potrace/VTracer</p>",
+        )
+
+    def check_updates(self, silent: bool = False) -> None:
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtGui import QDesktopServices
+        from lasercraft.core.updater import UpdateInfo, check_for_updates, download_update_asset, launch_installer
+
+        def _on_done(info: UpdateInfo) -> None:
+            if not info.has_update:
+                if not silent:
+                    QMessageBox.information(
+                        self, "Up to Date",
+                        f"You are running the latest version of {APP_NAME} (v{info.current_version}).",
+                    )
+                return
+
+            msg = (
+                f"A new version of {APP_NAME} is available!\n\n"
+                f"Installed: v{info.current_version}\n"
+                f"Latest: v{info.latest_version}\n"
+            )
+            if info.notes:
+                msg += f"\nRelease notes:\n{info.notes[:400]}\n"
+
+            if info.asset_url and info.asset_name and os.name == "nt":
+                res = QMessageBox.question(
+                    self, "Update Available",
+                    msg + "\nDownload and run the Windows updater now?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                )
+                if res == QMessageBox.StandardButton.Yes:
+                    def _dl_done(path: str) -> None:
+                        launch_installer(path)
+                        self.close()
+
+                    self.tasks.run(
+                        download_update_asset, info.asset_url, info.asset_name,
+                        label=f"Downloading {info.asset_name}",
+                        on_done=_dl_done,
+                        on_error=lambda e: QMessageBox.warning(self, "Download Failed", e),
+                    )
+            else:
+                res = QMessageBox.question(
+                    self, "Update Available",
+                    msg + "\nOpen the GitHub Release page to download?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                )
+                if res == QMessageBox.StandardButton.Yes:
+                    QDesktopServices.openUrl(QUrl(info.release_url))
+
+        def _on_err(err: str) -> None:
+            if not silent:
+                QMessageBox.warning(self, "Update Check Failed", f"Could not check GitHub Releases:\n{err}")
+
+        self.tasks.run(check_for_updates, label="Checking for Updates", on_done=_on_done, on_error=_on_err)
 
     def _restore_layout(self) -> None:
         g = self.settings.value("ui/geometry")
