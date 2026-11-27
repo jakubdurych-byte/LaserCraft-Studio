@@ -125,7 +125,7 @@ _ICONS: dict[str, str] = {
     "gauge": '<path d="M4.5 17A8.5 8.5 0 1119.5 17"/><path d="M12 13l4-4"/><circle cx="12" cy="13" r="1.5" fill="C"/>',
     "sliders": '<path d="M4 7h4M12 7h8M4 12h10M18 12h2M4 17h6M14 17h6"/><circle cx="10" cy="7" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="12" cy="17" r="2"/>',
     "swatch": '<path d="M5 4h5a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z"/><path d="M12 8.5l4.3-2.5a2 2 0 012.7.7l2 3.5a2 2 0 01-.7 2.7L12 18"/><circle cx="7.5" cy="16.5" r="1" fill="C"/>',
-    "brand_laser": '<polygon points="12,2.2 20.5,7.1 20.5,16.9 12,21.8 3.5,16.9 3.5,7.1" fill="C" fill-opacity=".14"/><path d="M12 5.2v6.8l5.2 3M12 12L6.8 15"/><circle cx="12" cy="12" r="2.1" fill="C"/>',
+    "brand_laser": '<circle cx="12" cy="12" r="7.5"/><path d="M12 1.8v3.6M12 18.6v3.6M1.8 12h3.6M18.6 12h3.6"/><polygon points="12,6.8 13.5,10.5 17.2,12 13.5,13.5 12,17.2 10.5,13.5 6.8,12 10.5,10.5" fill="C" stroke-width="1.2"/><circle cx="12" cy="12" r="1.35" fill="#fffbeb" stroke="none"/>',
     "keyboard": '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M10 10h.01M13 10h.01M16 10h.01M8 14h8"/>',
     "dock": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 15h18"/>',
     "separator_line": '<path d="M4 12h16" stroke-dasharray="3 3"/>',

@@ -100,6 +100,11 @@ class LaserCraftWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle(f"{APP_NAME} {__version__}")
+        from lasercraft.core.paths import app_icon_path
+
+        _ic_path = app_icon_path()
+        if _ic_path:
+            self.setWindowIcon(QIcon(_ic_path))
         self.setMinimumSize(880, 580)
         self.resize(1460, 880)
 

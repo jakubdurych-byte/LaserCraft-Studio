@@ -1,15 +1,60 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <rect x="16" y="16" width="224" height="224" rx="44" fill="#1b1c1f" stroke="#36383e" stroke-width="6"/>
-  <!-- Precision crosshair / alignment frame -->
-  <path d="M56 84V56h28M200 84V56h-28M56 172v28h28M200 172v28h-28" fill="none" stroke="#4a4d55" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
-  <!-- Vector Bézier curve & nodes -->
-  <path d="M64 176 C 88 86, 168 86, 192 176" fill="none" stroke="#e6e7ea" stroke-width="10" stroke-linecap="round"/>
-  <line x1="88" y1="92" x2="168" y2="92" stroke="#3d8bfd" stroke-width="5" stroke-dasharray="8 6"/>
-  <circle cx="88" cy="92" r="9" fill="#3d8bfd"/>
-  <circle cx="168" cy="92" r="9" fill="#3d8bfd"/>
-  <rect x="54" y="166" width="20" height="20" rx="3" fill="#1b1c1f" stroke="#e6e7ea" stroke-width="6"/>
-  <rect x="182" y="166" width="20" height="20" rx="3" fill="#1b1c1f" stroke="#e6e7ea" stroke-width="6"/>
-  <!-- Precision laser focal beam -->
-  <line x1="128" y1="44" x2="128" y2="112" stroke="#3d8bfd" stroke-width="9" stroke-linecap="round"/>
-  <circle cx="128" cy="118" r="11" fill="#ffffff" stroke="#3d8bfd" stroke-width="6"/>
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#191b24"/>
+      <stop offset="55%" stop-color="#101218"/>
+      <stop offset="100%" stop-color="#090a0e"/>
+    </linearGradient>
+    <radialGradient id="amberGlow" cx="50%" cy="50%" r="44%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.42"/>
+      <stop offset="55%" stop-color="#f59e0b" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ringGrad" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#fde68a"/>
+      <stop offset="45%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#d97706"/>
+    </linearGradient>
+    <linearGradient id="starGrad" x1="20%" y1="10%" x2="80%" y2="90%">
+      <stop offset="0%" stop-color="#fef3c7"/>
+      <stop offset="45%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </linearGradient>
+    <linearGradient id="borderGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.48"/>
+      <stop offset="40%" stop-color="#3a3f50" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#222530" stop-opacity="0.9"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Obsidian carbon-titanium app squircle -->
+  <rect x="14" y="14" width="228" height="228" rx="52" fill="url(#bgGrad)" stroke="url(#borderGrad)" stroke-width="4.5"/>
+
+  <!-- Subtle warm amber optical bloom behind aperture -->
+  <circle cx="128" cy="128" r="96" fill="url(#amberGlow)"/>
+
+  <!-- Precision laser aperture rings -->
+  <circle cx="128" cy="128" r="76" fill="none" stroke="url(#ringGrad)" stroke-width="8.5"/>
+  <circle cx="128" cy="128" r="57" fill="none" stroke="#fde68a" stroke-opacity="0.62" stroke-width="2.8"/>
+
+  <!-- Four cardinal calibration reticle ticks -->
+  <g stroke="#fef3c7" stroke-width="6.5" stroke-linecap="round">
+    <line x1="128" y1="36" x2="128" y2="67"/>
+    <line x1="128" y1="189" x2="128" y2="220"/>
+    <line x1="36" y1="128" x2="67" y2="128"/>
+    <line x1="189" y1="128" x2="220" y2="128"/>
+  </g>
+
+  <!-- 8-point faceted laser focal prism star -->
+  <polygon
+    points="128,80 140,116 176,128 140,140 128,176 116,140 80,128 116,116"
+    fill="url(#starGrad)"
+    stroke="#fffbeb"
+    stroke-width="2.5"
+    stroke-linejoin="round"
+  />
+
+  <!-- Center optical focal pupil -->
+  <circle cx="128" cy="128" r="11.5" fill="#0d0f17" stroke="#fef3c7" stroke-width="2.2"/>
+  <circle cx="128" cy="128" r="4.6" fill="#fffbeb"/>
 </svg>
