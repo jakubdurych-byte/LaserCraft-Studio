@@ -1,0 +1,234 @@
+"""Layers panel: manage raster, vector, and group layers (visibility, lock, opacity, blend, reorder, group)."""
+
+from __future__ import annotations
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QSlider,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from lasercraft.core.controller import DocumentController
+from lasercraft.core.document import BLEND_MODES, GroupLayer, Layer, RasterLayer, VectorLayer
+from lasercraft.ui import icons, theme
+from lasercraft.ui.widgets.common import combo, tool_button
+
+
+class LayersPanel(QWidget):
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.ctrl: DocumentController | None = None
+        self._syncing = False
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(6, 6, 6, 6)
+        lay.setSpacing(6)
+
+        # Blend mode + Opacity bar
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        self.blend_combo = combo([(m.replace("_", " ").title(), m) for m in BLEND_MODES], "normal", self._on_blend_changed)
+        top.addWidget(self.blend_combo, 1)
+        top.addWidget(QLabel("Opacity:"))
+        self.opacity_slider = QSlider(Qt.Orientation.Horizontal)
+        self.opacity_slider.setRange(0, 100)
+        self.opacity_slider.setValue(100)
+        self.opacity_slider.setFixedWidth(72)
+        self.opacity_slider.valueChanged.connect(self._on_opacity_preview)
+        self.opacity_slider.sliderReleased.connect(self._on_opacity_commit)
+        top.addWidget(self.opacity_slider)
+        self.lbl_opacity = QLabel("100%")
+        self.lbl_opacity.setFixedWidth(34)
+        top.addWidget(self.lbl_opacity)
+        lay.addLayout(top)
+
+        # Layer tree (top-to-bottom visual order = reversed document order)
+        self.tree = QTreeWidget()
+        self.tree.setHeaderHidden(True)
+        self.tree.setColumnCount(3)
+        self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.tree.setColumnWidth(0, 160)
+        self.tree.setColumnWidth(1, 24)
+        self.tree.setColumnWidth(2, 24)
+        self.tree.itemSelectionChanged.connect(self._on_selection_changed)
+        self.tree.itemClicked.connect(self._on_item_clicked)
+        self.tree.itemDoubleClicked.connect(self._on_rename)
+        lay.addWidget(self.tree, 1)
+
+        # Action toolbar
+        bar = QHBoxLayout()
+        bar.setSpacing(2)
+        bar.addWidget(tool_button("layer_raster", "New Raster Layer", self._add_raster))
+        bar.addWidget(tool_button("layer_vector", "New Vector Layer", self._add_vector))
+        bar.addWidget(tool_button("group", "Group Selected Layers", self._group_selected))
+        bar.addWidget(tool_button("ungroup", "Ungroup Active Group", self._ungroup_active))
+        bar.addWidget(tool_button("duplicate", "Duplicate Layer", self._duplicate))
+        bar.addWidget(tool_button("arrange_up", "Move Layer Up", lambda: self._move(1)))
+        bar.addWidget(tool_button("arrange_down", "Move Layer Down", lambda: self._move(-1)))
+        bar.addStretch(1)
+        bar.addWidget(tool_button("trash", "Delete Layer", self._delete))
+        lay.addLayout(bar)
+
+    def set_controller(self, ctrl: DocumentController | None) -> None:
+        if self.ctrl is not None:
+            for sig in (self.ctrl.layersChanged, self.ctrl.activeLayerChanged):
+                try:
+                    sig.disconnect(self.refresh)
+                except TypeError:
+                    pass
+        self.ctrl = ctrl
+        if ctrl is not None:
+            ctrl.layersChanged.connect(self.refresh)
+            ctrl.activeLayerChanged.connect(self.refresh)
+        self.refresh()
+
+    def refresh(self, *_args) -> None:
+        self._syncing = True
+        self.tree.clear()
+        if not self.ctrl:
+            self._syncing = False
+            return
+
+        doc = self.ctrl.doc
+
+        def _populate(layers: list[Layer], parent_item: QTreeWidgetItem | None) -> None:
+            for lyr in reversed(layers):
+                item = QTreeWidgetItem()
+                item.setData(0, Qt.ItemDataRole.UserRole, lyr.id)
+                kind_icon = {"raster": "layer_raster", "vector": "layer_vector", "group": "layer_group"}.get(lyr.kind, "layers")
+                item.setIcon(0, icons.icon(kind_icon))
+                item.setText(0, lyr.name)
+                item.setIcon(1, icons.icon("eye" if lyr.visible else "eye_off"))
+                item.setIcon(2, icons.icon("lock" if lyr.locked else "unlock"))
+                if parent_item is None:
+                    self.tree.addTopLevelItem(item)
+                else:
+                    parent_item.addChild(item)
+                if isinstance(lyr, GroupLayer):
+                    _populate(lyr.children, item)
+                    item.setExpanded(lyr.expanded)
+                if lyr.id == doc.active_id:
+                    item.setSelected(True)
+                    self.tree.setCurrentItem(item)
+
+        _populate(doc.layers, None)
+        lyr = doc.active_layer
+        if lyr:
+            idx = self.blend_combo.findData(lyr.blend_mode)
+            if idx >= 0:
+                self.blend_combo.setCurrentIndex(idx)
+            op = int(round(lyr.opacity * 100))
+            self.opacity_slider.setValue(op)
+            self.lbl_opacity.setText(f"{op}%")
+        self._syncing = False
+
+    def _on_selection_changed(self) -> None:
+        if self._syncing or not self.ctrl:
+            return
+        cur = self.tree.currentItem()
+        if cur:
+            lid = cur.data(0, Qt.ItemDataRole.UserRole)
+            self.ctrl.set_active(lid)
+
+    def _on_item_clicked(self, item: QTreeWidgetItem, col: int) -> None:
+        if not self.ctrl:
+            return
+        lid = item.data(0, Qt.ItemDataRole.UserRole)
+        lyr = self.ctrl.doc.get(lid)
+        if not lyr:
+            return
+        if col == 1:
+            with self.ctrl.edit(f"{'Hide' if lyr.visible else 'Show'} Layer"):
+                lyr.visible = not lyr.visible
+        elif col == 2:
+            with self.ctrl.edit(f"{'Unlock' if lyr.locked else 'Lock'} Layer"):
+                lyr.locked = not lyr.locked
+
+    def _on_rename(self, item: QTreeWidgetItem, col: int) -> None:
+        if not self.ctrl or col != 0:
+            return
+        lid = item.data(0, Qt.ItemDataRole.UserRole)
+        lyr = self.ctrl.doc.get(lid)
+        if not lyr:
+            return
+        name, ok = QInputDialog.getText(self, "Rename Layer", "Layer Name:", text=lyr.name)
+        if ok and name.strip():
+            with self.ctrl.edit("Rename Layer"):
+                lyr.name = name.strip()
+
+    def _on_blend_changed(self, mode: str) -> None:
+        if self._syncing or not self.ctrl or not self.ctrl.doc.active_layer:
+            return
+        with self.ctrl.edit("Change Blend Mode"):
+            self.ctrl.doc.active_layer.blend_mode = mode
+
+    def _on_opacity_preview(self, val: int) -> None:
+        self.lbl_opacity.setText(f"{val}%")
+        if self._syncing or not self.ctrl or not self.ctrl.doc.active_layer:
+            return
+        self.ctrl.doc.active_layer.opacity = val / 100.0
+        self.ctrl.notify_preview()
+
+    def _on_opacity_commit(self) -> None:
+        if self._syncing or not self.ctrl or not self.ctrl.doc.active_layer:
+            return
+        self.ctrl.commit("Change Layer Opacity", structure=False)
+
+    def _add_raster(self) -> None:
+        if not self.ctrl:
+            return
+        import numpy as np
+
+        doc = self.ctrl.doc
+        with self.ctrl.edit("New Raster Layer"):
+            arr = np.zeros((doc.height, doc.width, 4), dtype=np.uint8)
+            doc.add_layer(RasterLayer(name=doc.unique_layer_name("Raster Layer"), image=arr))
+
+    def _add_vector(self) -> None:
+        if not self.ctrl:
+            return
+        doc = self.ctrl.doc
+        with self.ctrl.edit("New Vector Layer"):
+            doc.add_layer(VectorLayer(name=doc.unique_layer_name("Vector Layer")))
+
+    def _duplicate(self) -> None:
+        if not self.ctrl or not self.ctrl.doc.active_layer:
+            return
+        lyr = self.ctrl.doc.active_layer
+        with self.ctrl.edit("Duplicate Layer"):
+            dup = lyr.clone(fresh_id=True)
+            dup.name = self.ctrl.doc.unique_layer_name(f"{lyr.name} Copy")
+            self.ctrl.doc.add_layer(dup, above_id=lyr.id)
+
+    def _delete(self) -> None:
+        if not self.ctrl or not self.ctrl.doc.active_id:
+            return
+        with self.ctrl.edit("Delete Layer"):
+            self.ctrl.doc.remove_layer(self.ctrl.doc.active_id)
+
+    def _move(self, delta: int) -> None:
+        if not self.ctrl or not self.ctrl.doc.active_id:
+            return
+        with self.ctrl.edit("Reorder Layer"):
+            self.ctrl.doc.raise_layer(self.ctrl.doc.active_id, delta)
+
+    def _group_selected(self) -> None:
+        if not self.ctrl:
+            return
+        ids = [it.data(0, Qt.ItemDataRole.UserRole) for it in self.tree.selectedItems()]
+        if ids:
+            with self.ctrl.edit("Group Layers"):
+                self.ctrl.doc.group_layers(ids, self.ctrl.doc.unique_layer_name("Group"))
+
+    def _ungroup_active(self) -> None:
+        if not self.ctrl or not isinstance(self.ctrl.doc.active_layer, GroupLayer):
+            return
+        with self.ctrl.edit("Ungroup Layers"):
+            self.ctrl.doc.ungroup(self.ctrl.doc.active_layer.id)

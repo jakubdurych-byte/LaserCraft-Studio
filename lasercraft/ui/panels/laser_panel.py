@@ -1,0 +1,213 @@
+"""Laser Cutting & Engraving preparation, validation, optimization & export panel."""
+
+from __future__ import annotations
+
+from PyQt6.QtWidgets import QCheckBox, QFileDialog, QListWidget, QListWidgetItem, QMessageBox, QWidget
+
+from lasercraft.core.controller import DocumentController
+from lasercraft.core.document import RasterLayer, VectorLayer
+from lasercraft.ui.canvas import StudioCanvas
+from lasercraft.ui.widgets.common import PanelPage, SliderRow, button, combo, hbox, hint
+
+
+class LaserPanel(PanelPage):
+    def __init__(self, canvas: StudioCanvas, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.canvas = canvas
+        self.ctrl: DocumentController | None = None
+        self._report = None
+
+        # --- Presets & Optimization ---
+        s_opt = self.section("Laser Workflow & SVG Optimization", True)
+        from lasercraft.laser.optimizer import LASER_PRESETS
+
+        self.cmb_preset = combo([(p.name, k) for k, p in LASER_PRESETS.items()])
+        s_opt.addRow("Preset", self.cmb_preset)
+
+        self.chk_dedup = QCheckBox("Remove Duplicate / Overlapping Lines")
+        self.chk_dedup.setChecked(True)
+        self.chk_join = QCheckBox("Join Close Open Endpoints")
+        self.chk_join.setChecked(True)
+        self.chk_norm = QCheckBox("Normalize Cut Stroke Width (Hairline)")
+        self.chk_norm.setChecked(True)
+        self.chk_order = QCheckBox("Optimize Cut Order (Inner-First + Shortest Travel)")
+        self.chk_order.setChecked(True)
+        self.sl_simp = SliderRow("Node Simplification", 0.0, 3.0, 0.5, decimals=2, suffix=" px")
+        for w in (self.chk_dedup, self.chk_join, self.chk_norm, self.chk_order, self.sl_simp):
+            s_opt.addWidget(w)
+
+        s_opt.addWidget(button("Optimize Vector Layers for Laser", "optimize", self._run_optimize, primary=True))
+        s_opt.addLayout(hbox(
+            button("Separate by Color", "layers", self._separate_colors),
+            button("Export Laser SVG...", "export", self._export_laser_svg),
+        ))
+
+        self.chk_preview = QCheckBox("Preview Cut (Red) / Score (Blue) / Engrave & Travel")
+        self.chk_preview.toggled.connect(self._toggle_cut_preview)
+        s_opt.addWidget(self.chk_preview)
+
+        # --- Geometry Validation & Diagnostics ---
+        s_val = self.section("Geometry Validation & Warnings", True)
+        s_val.addWidget(button("Run Laser Geometry Check", "warning", self._run_validate))
+        self.lbl_summary = hint("Run check to inspect duplicates, open paths, overlaps & self-intersections.")
+        s_val.addWidget(self.lbl_summary)
+        self.issue_list = QListWidget()
+        self.issue_list.setMaximumHeight(160)
+        self.issue_list.currentRowChanged.connect(self._on_issue_selected)
+        s_val.addWidget(self.issue_list)
+
+        # --- Raster Engraving Prep ---
+        s_ras = self.section("Raster-to-Laser Engraving Prep", False)
+        self.cmb_dither = combo([
+            ("Floyd-Steinberg Dither", "floyd_steinberg"),
+            ("Jarvis-Judice-Ninke Dither", "jarvis"),
+            ("Bayer Ordered Halftone", "bayer"),
+            ("High-Contrast Threshold", "threshold"),
+            ("Adaptive Line Art", "adaptive"),
+            ("Sketch / Edge Line Art", "line_art"),
+        ], "floyd_steinberg")
+        s_ras.addRow("Method", self.cmb_dither)
+        self.sl_rthresh = SliderRow("Threshold", 1, 254, 128)
+        self.sl_rcont = SliderRow("Contrast Boost", 0.5, 2.5, 1.2, decimals=2)
+        self.chk_rinv = QCheckBox("Invert Engraving")
+        for w in (self.sl_rthresh, self.sl_rcont, self.chk_rinv):
+            s_ras.addWidget(w)
+        s_ras.addWidget(button("Apply Raster Engraving Prep", "ws_laser", self._run_raster_prep))
+
+    def set_controller(self, ctrl: DocumentController | None) -> None:
+        self.ctrl = ctrl
+        self._report = None
+        self.issue_list.clear()
+        self.canvas.set_diagnostic_segments([])
+        if self.chk_preview.isChecked():
+            self.chk_preview.setChecked(False)
+
+    def _vector_layers(self) -> list[VectorLayer]:
+        if not self.ctrl:
+            return []
+        return [lyr for lyr in self.ctrl.doc.all_layers() if isinstance(lyr, VectorLayer) and lyr.visible]
+
+    def _run_validate(self) -> None:
+        layers = self._vector_layers()
+        if not layers:
+            self.lbl_summary.setText("No visible vector layers to validate. Trace or draw vector shapes first.")
+            return
+        from lasercraft.laser.validator import validate_layers
+
+        rep = validate_layers(layers)
+        self._report = rep
+        self.issue_list.clear()
+        segs = []
+        color_map = {"error": "#ef4444", "warning": "#f59e0b", "info": "#38bdf8"}
+        for iss in rep.issues:
+            prefix = {"error": "[ERR]", "warning": "[WARN]", "info": "[INFO]"}.get(iss.severity, "")
+            self.issue_list.addItem(QListWidgetItem(f"{prefix} {iss.code}: {iss.message}"))
+            col = color_map.get(iss.severity, "#f59e0b")
+            for p1, p2 in iss.highlight_segments:
+                segs.append((p1, p2, col))
+        self.canvas.set_diagnostic_segments(segs)
+        self.lbl_summary.setText(
+            f"Paths: {rep.total_paths} ({rep.closed_paths} closed, {rep.open_paths} open)  •  Nodes: {rep.total_nodes}\n"
+            f"Cut: {rep.cut_length_px:.0f} px  •  Travel: {rep.travel_length_px:.0f} px  •  Est: {rep.estimated_seconds:.1f}s\n"
+            f"Issues: {len(rep.issues)}"
+        )
+
+    def _on_issue_selected(self, row: int) -> None:
+        if not self._report or not (0 <= row < len(self._report.issues)):
+            return
+        iss = self._report.issues[row]
+        if iss.highlight_segments:
+            self.canvas.set_diagnostic_segments([(p1, p2, "#ef4444") for p1, p2 in iss.highlight_segments])
+
+    def _run_optimize(self) -> None:
+        if not self.ctrl:
+            return
+        layers = self._vector_layers()
+        if not layers:
+            return
+        from lasercraft.laser.optimizer import OptimizeOptions, optimize_for_laser
+
+        opts = OptimizeOptions(
+            remove_duplicates=self.chk_dedup.isChecked(),
+            join_open_tolerance=2.0 if self.chk_join.isChecked() else 0.0,
+            simplify_tolerance=self.sl_simp.value(),
+            normalize_stroke_width=0.38 if self.chk_norm.isChecked() else 0.0,
+            order_paths=self.chk_order.isChecked(),
+        )
+        new_layers, stats = optimize_for_laser(layers, opts)
+        with self.ctrl.edit("Optimize Vector for Laser"):
+            for orig, opt_lyr in zip(layers, new_layers):
+                orig.shapes = opt_lyr.shapes
+        self.lbl_summary.setText(
+            f"Optimized! Removed {stats.get('removed_duplicates', 0)} duplicates, "
+            f"joined {stats.get('joined_paths', 0)} paths, "
+            f"nodes {stats.get('nodes_before', 0)} → {stats.get('nodes_after', 0)}."
+        )
+        self.canvas.set_diagnostic_segments([])
+        if self.chk_preview.isChecked():
+            self._toggle_cut_preview(True)
+
+    def _separate_colors(self) -> None:
+        if not self.ctrl:
+            return
+        layers = self._vector_layers()
+        if not layers:
+            return
+        from lasercraft.laser.optimizer import separate_by_color
+
+        separated = separate_by_color(layers)
+        with self.ctrl.edit("Separate Laser Layers by Color"):
+            for lyr in layers:
+                self.ctrl.doc.remove_layer(lyr.id)
+            for lyr in separated:
+                self.ctrl.doc.add_layer(lyr)
+
+    def _toggle_cut_preview(self, on: bool) -> None:
+        if not on or not self.ctrl:
+            self.canvas.set_overlay_image(None)
+            return
+        from lasercraft.laser.optimizer import render_cut_engrave_preview
+
+        layers = self._vector_layers()
+        if not layers:
+            return
+        ov = render_cut_engrave_preview(self.ctrl.doc.width, self.ctrl.doc.height, layers)
+        self.canvas.set_overlay_image(ov, opacity=0.9)
+
+    def _export_laser_svg(self) -> None:
+        if not self.ctrl:
+            return
+        layers = self._vector_layers()
+        if not layers:
+            QMessageBox.information(self, "No Vector Layers", "Create or trace at least one vector layer first.")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Export Laser-Ready SVG", "laser_design.svg", "SVG Files (*.svg)")
+        if not path:
+            return
+        if not path.lower().endswith(".svg"):
+            path += ".svg"
+        from lasercraft.vector.svg_io import export_svg
+
+        svg_str = export_svg(self.ctrl.doc.width, self.ctrl.doc.height, layers, laser_friendly=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(svg_str)
+        self.lbl_summary.setText(f"Exported laser SVG: {path}")
+
+    def _run_raster_prep(self) -> None:
+        if not self.ctrl:
+            return
+        lyr = self.ctrl.doc.active_raster()
+        if not lyr:
+            return
+        from lasercraft.laser.optimizer import prepare_raster_for_engraving
+
+        res = prepare_raster_for_engraving(
+            lyr.rendered(),
+            method=self.cmb_dither.currentData(),
+            threshold=self.sl_rthresh.int_value(),
+            contrast=self.sl_rcont.value(),
+            invert=self.chk_rinv.isChecked(),
+        )
+        with self.ctrl.edit(f"Laser Raster Prep ({self.cmb_dither.currentData()})", structure=False):
+            lyr.image = res
+            lyr.adjustments.clear()

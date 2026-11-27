@@ -1,42 +1,43 @@
-# LaserCraft & Image Converter
+# LaserCraft Studio 2.0
 
-A minimal, clean desktop application for **converting image formats**, **removing backgrounds (PhotoRoom-grade Studio AI & Color/Threshold)**, **making region/object cutouts**, **upgrading image resolution**, and **tracing vector SVG files for laser engraving and cutting**.
+A professional, offline-first desktop graphics, image processing, vector design, and laser preparation suite built with Python & PyQt6.
 
 ## Quick Start
-
-Run the launcher script from the project folder:
 
 ```bash
 ./run.sh
 ```
 
-Or launch directly with the virtual environment Python:
+Or directly via the virtual environment:
 
 ```bash
-.venv/bin/python main.py
+.venv/bin/python main.py [optional_file_or_project]
+```
+
+Run the automated test suite:
+
+```bash
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -v tests/
 ```
 
 ---
 
-## Core Features
+## Architecture
 
-1. **PhotoRoom-Quality Studio AI Background Remover (`1. BG & Cutout` Tab)**
-   - **Studio AI HD (`BRIA RMBG-1.4`)**: Pre-installed 1024×1024 commercial-grade segmentation model paired with **Edge Alpha Matting & Foreground Color Decontamination (Defringing)** to eliminate background halos around hair, fur, products, and complex objects.
-   - **Instant Auto-Border & Color/Threshold Removal**: 1-click border background removal, White/Black BG removal, and interactive Eyedropper color picker with **Outer Background Only** protection.
-
-2. **Interactive Cutout Tool (`Cutout Lasso` in Toolbar & `1. BG & Cutout` Tab)**
-   - Draw freehand or polygon selections around any region of the photo on the canvas, then choose:
-     - **Keep Selected Area (Isolate Cutout)**: Cuts out the selected piece and makes everything outside transparent.
-     - **Smart AI Object Cutout (Snap to Edges)**: Uses GrabCut + edge matting inside your drawn loop to snap to the object's exact contours automatically.
-     - **Cut Out Hole (Delete Inside)**: Punches a transparent hole inside the selected area.
-
-3. **Resolution Upgrader / Super-Resolution (`2. Upscale & Edit` Tab)**
-   - **2× Crisp Vector-Ready Upscale (Logos / Laser Art)**: Removes pixelation stair-stepping and reconstructs razor-sharp curves for laser engraving.
-   - **2× HD Photo Super-Resolution**: Edge-preserving bilateral denoising, LAB local micro-contrast enhancement (CLAHE), and multi-scale unsharp masking.
-   - **4× Ultra HD Upscale** & **1× Clarify & De-Noise**.
-
-4. **Interactive Vector Tracing Tool (`Trace Draw` & `Magic Trace` in Toolbar & `3. Trace & SVG` Tab)**
-   - **Live Vector Trace Overlay**: Toggle **Show Live Vector Trace Overlay on Image** to see auto-traced contours (green) and manually traced paths (cyan) directly on top of your photo.
-   - **Draw Trace Lines (`Trace Draw`)**: Click point-by-point or drag freehand on the canvas to draw custom laser vector lines (right-click to finish an open path, double-click or click the start point to close a loop).
-   - **Magic Trace Shape (`Magic Trace`)**: Click any shape or object on the photo to automatically trace its outline contour into a vector path.
-   - **6 SVG Vector Modes**: *Filled Silhouette*, *Vector Outlines (Laser Cut)*, *Centerline (Single-Line)*, *Edge Contours*, *Full Color Vector*, and *Manual Trace Paths Only*.
+- **`lasercraft/core/`** — Multi-layer `Document` model (raster, vector, group layers, blend modes, masks, guides), immutable-array snapshot `History` (undo/redo), `DocumentController`, `TaskManager` (background `QThreadPool` with progress & cancellation), QPainter compositor, and native `.lcproj` ZIP project format with autosave & crash recovery.
+- **`lasercraft/io/`** — Multi-format converter & importer/exporter: PNG, JPG/JPEG, WebP, AVIF, BMP, TIFF, GIF, ICO, SVG, PDF, and camera RAW (`.dng`, `.cr2`, `.nef`, `.arw`, etc. via `rawpy`), with resize presets, metadata preservation/stripping, ICC color profiles, naming templates, and live export size preview.
+- **`lasercraft/raster/`** —
+  - `adjustments.py`: 17 non-destructive raster adjustments (brightness, contrast, exposure, gamma, saturation, vibrance, hue, temperature, tint, shadows/highlights, levels, curves, color balance, selective color, sharpen, Gaussian/motion blur, noise reduction, grain, vignette, threshold, posterize, grayscale, sepia, invert).
+  - `transforms.py`: crop, 90° & arbitrary rotation, straighten (auto-crop), flip, resize, 4-point perspective correction, auto-trim.
+  - `selection.py`: rectangle, ellipse, freehand lasso, polygon, magic wand, color range, GrabCut object selection, AI subject selection, selection brush, invert/expand/contract/feather.
+  - `cutout.py`: local BRIA RMBG-1.4 ONNX AI background removal (plus smart-border & color-key), edge refinement, halo removal, foreground color decontamination, and background replacement (transparent, solid, gradient, image, blurred original + drop shadow).
+  - `enhance.py`: 2×/4×/custom upscaling & enhancement with 6 distinct content presets (`photo`, `logo`, `illustration`, `pixel_art`, `document`, `laser`), Richardson-Lucy deblurring, and image restoration.
+- **`lasercraft/vector/`** —
+  - `model.py` & `render.py`: editable vector shapes (`PathShape`, `RectShape`, `EllipseShape`, `PolygonShape`, `StarShape`, `LineShape`, `TextShape`, `GroupShape`), cubic Bézier nodes, and linear/radial gradients.
+  - `svg_io.py`: real XML SVG importer (preserving editable shapes, groups, transforms, styles, gradients) and clean/laser-friendly SVG exporter.
+  - `ops.py`: de Casteljau node insertion, deletion, corner/smooth/symmetric conversion, path split/join, align, distribute, mirror, rotate, scale, boolean ops (`union`, `subtract`, `intersect`, `xor`), and path simplification/cleanup.
+  - `tracing.py`: 9 image-to-vector tracing modes (silhouette, outlines, centerline, edges, color separation, multicolor, sketch, logo, photo simplify) returning editable vector layers.
+- **`lasercraft/laser/`** — Geometry validator (duplicate lines, overlapping paths, open/closed paths, self-intersections, tiny shapes, excessive nodes) and laser optimizer (deduplication, endpoint joining, hairline stroke normalization, inner-first + nearest-neighbor travel ordering, color separation, cut/score/engrave preview, LightBurn/Glowforge/xTool/RDWorks presets, and Floyd-Steinberg/Jarvis/Bayer raster engraving dithering).
+- **`lasercraft/ai/`** — Offline-first model status manager & 10 local creative tools (background removal, object select, smart enhance, restore, super-resolution, auto-cleanup, sketch-to-line-art, photo-to-illustration, region segmentation, vector assist).
+- **`lasercraft/batch/`** — Resilient batch automation pipeline with ordered workflow steps, reusable JSON presets, folder recursion, progress reporting, and cancellation.
+- **`lasercraft/ui/`** — Restrained Graphite/Midnight/Daylight themes, crisp themed SVG icons, multi-document tabs, 5 dedicated workspaces (`Design & Vector`, `Cutout & BG`, `Enhance & AI`, `Trace & Laser`, `Batch Converter`), interactive canvas with zoom-to-cursor, rulers, grid, pixel grid, draggable guides, snapping, marching-ants selection, and full raster/vector tool palettes.
