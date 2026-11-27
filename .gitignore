@@ -17,3 +17,8 @@ __pycache__/
 Thumbs.db
 *.swp
 *~
+
+# PyInstaller & packaging builds
+build/
+dist/
+*.egg-info/

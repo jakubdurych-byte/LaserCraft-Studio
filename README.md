@@ -22,6 +22,29 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -v tests/
 
 ---
 
+## Standalone Installers (Windows & Linux)
+
+LaserCraft Studio 2.0 can be packaged as a **completely standalone desktop application** (no Python installation required on the target PC).
+
+### Windows Installer (`LaserCraftStudio-Setup-2.0.0.exe`)
+
+- **Option A — Automatic Cloud Build (No Python needed on Windows):**
+  Push a tag (e.g. `git tag v2.0.0 && git push --tags`) or trigger **Actions → Build Standalone Installers** on GitHub. Download `LaserCraftStudio-Windows` from the workflow artifacts — it includes both:
+  - `LaserCraftStudio-Setup-2.0.0.exe` (standard Windows installer with Start Menu, Desktop shortcut, `.lcproj` file association & uninstaller)
+  - `LaserCraftStudio-2.0.0-windows-portable.zip` (unzip and run `LaserCraftStudio.exe` anywhere)
+- **Option B — Build Locally on Windows:**
+  Double-click `packaging\windows\build_windows.bat` (install [Inno Setup 6](https://jrsoftware.org/isinfo.php) if you also want the `.exe` setup wizard).
+
+### Linux Standalone Bundle
+
+```bash
+./packaging/linux/build_linux.sh
+```
+
+Produces `dist/LaserCraftStudio/LaserCraftStudio` and `dist/LaserCraftStudio-2.0.0-linux-x86_64.tar.gz`.
+
+---
+
 ## Architecture
 
 - **`lasercraft/core/`** — Multi-layer `Document` model (raster, vector, group layers, blend modes, masks, guides), immutable-array snapshot `History` (undo/redo), `DocumentController`, `TaskManager` (background `QThreadPool` with progress & cancellation), QPainter compositor, and native `.lcproj` ZIP project format with autosave & crash recovery.

@@ -187,7 +187,14 @@ def _trace_mask_potrace(
         if not params.curve_fitting:
             cmd.append("-n")
         try:
-            subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+            subprocess.run(
+                cmd,
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=30,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
             with open(out_svg, "r", encoding="utf-8") as fh:
                 svg_text = fh.read()
         except Exception:

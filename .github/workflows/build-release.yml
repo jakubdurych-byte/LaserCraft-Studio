@@ -1,0 +1,86 @@
+name: Build Standalone Installers (Windows & Linux)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Run unit tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -v tests/
+
+      - name: Build standalone Windows app
+        run: pyinstaller --noconfirm --clean lasercraft.spec
+
+      - name: Package portable Windows ZIP
+        shell: pwsh
+        run: Compress-Archive -Path dist\LaserCraftStudio\* -DestinationPath dist\LaserCraftStudio-2.0.0-windows-portable.zip -Force
+
+      - name: Build Windows Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y }
+          & $iscc packaging\windows\installer.iss
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: LaserCraftStudio-Windows
+          path: |
+            dist/LaserCraftStudio-Setup-*.exe
+            dist/LaserCraftStudio-*-windows-portable.zip
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system Qt / potrace libs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1 libegl1 libxkbcommon-x11-0 libxcb-cursor0 potrace
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Run unit tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -v tests/
+
+      - name: Build standalone Linux bundle
+        run: |
+          pyinstaller --noconfirm --clean lasercraft.spec
+          tar -C dist -czf dist/LaserCraftStudio-2.0.0-linux-x86_64.tar.gz LaserCraftStudio
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LaserCraftStudio-Linux
+          path: dist/LaserCraftStudio-*-linux-x86_64.tar.gz
