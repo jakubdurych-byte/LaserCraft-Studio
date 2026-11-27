@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-lasercraft-project">
+    <comment>LaserCraft Studio Project</comment>
+    <glob pattern="*.lcproj"/>
+    <icon name="lasercraft-studio"/>
+  </mime-type>
+</mime-info>

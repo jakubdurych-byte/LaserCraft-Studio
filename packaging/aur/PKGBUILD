@@ -1,0 +1,62 @@
+# Maintainer: Jakub Durych <jakubdurych-byte@users.noreply.github.com>
+pkgname=lasercraft-studio-bin
+pkgver=2.0.1
+pkgrel=1
+pkgdesc="Professional graphics, raster, vector & laser preparation suite (standalone binary)"
+arch=('x86_64')
+url="https://github.com/jakubdurych-byte/LaserCraft-Studio"
+license=('MIT')
+depends=(
+    'glibc'
+    'libglvnd'
+    'libxkbcommon-x11'
+    'xcb-util-cursor'
+    'xcb-util-image'
+    'xcb-util-keysyms'
+    'xcb-util-renderutil'
+    'xcb-util-wm'
+    'fontconfig'
+    'dbus'
+)
+optdepends=(
+    'potrace: faster B&W silhouette/outline vector tracing'
+)
+provides=('lasercraft-studio')
+conflicts=('lasercraft-studio' 'lasercraft-studio-git')
+options=('!strip' '!debug')
+source=(
+    "LaserCraftStudio-${pkgver}-linux-x86_64.tar.gz::${url}/releases/download/v${pkgver}/LaserCraftStudio-${pkgver}-linux-x86_64.tar.gz"
+    "lasercraft-studio.desktop"
+    "lasercraft-studio.xml"
+)
+sha256sums=(
+    'SKIP'
+    'SKIP'
+    'SKIP'
+)
+
+package() {
+    install -d "${pkgdir}/opt/lasercraft-studio"
+    cp -a "${srcdir}/LaserCraftStudio/." "${pkgdir}/opt/lasercraft-studio/"
+    chmod 755 "${pkgdir}/opt/lasercraft-studio/LaserCraftStudio"
+
+    # Binary symlink on PATH
+    install -d "${pkgdir}/usr/bin"
+    ln -s "/opt/lasercraft-studio/LaserCraftStudio" "${pkgdir}/usr/bin/lasercraft-studio"
+
+    # Desktop entry & MIME type for .lcproj
+    install -Dm644 "${srcdir}/lasercraft-studio.desktop" \
+        "${pkgdir}/usr/share/applications/lasercraft-studio.desktop"
+    install -Dm644 "${srcdir}/lasercraft-studio.xml" \
+        "${pkgdir}/usr/share/mime/packages/lasercraft-studio.xml"
+
+    # App icons (bundled inside PyInstaller _internal/assets)
+    if [ -f "${pkgdir}/opt/lasercraft-studio/_internal/assets/icon.svg" ]; then
+        install -Dm644 "${pkgdir}/opt/lasercraft-studio/_internal/assets/icon.svg" \
+            "${pkgdir}/usr/share/icons/hicolor/scalable/apps/lasercraft-studio.svg"
+    fi
+    if [ -f "${pkgdir}/opt/lasercraft-studio/_internal/assets/icon.png" ]; then
+        install -Dm644 "${pkgdir}/opt/lasercraft-studio/_internal/assets/icon.png" \
+            "${pkgdir}/usr/share/icons/hicolor/256x256/apps/lasercraft-studio.png"
+    fi
+}

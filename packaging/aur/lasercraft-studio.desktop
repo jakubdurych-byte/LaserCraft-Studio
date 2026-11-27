@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=LaserCraft Studio
+GenericName=Graphics, Vector & Laser Suite
+Comment=Image Converter, Raster Editor, AI Background Remover, Vector Studio & Laser SVG Prep
+Exec=/usr/bin/lasercraft-studio %F
+Icon=lasercraft-studio
+Terminal=false
+Categories=Graphics;2DGraphics;VectorGraphics;RasterGraphics;Photography;
+MimeType=application/x-lasercraft-project;image/png;image/jpeg;image/webp;image/avif;image/svg+xml;image/bmp;image/tiff;image/gif;image/x-icon;
+StartupNotify=true
+StartupWMClass=lasercraft-studio
+Keywords=converter;svg;laser;background;remover;vector;cutout;upscale;graphics;editor;
