@@ -1,19 +1,43 @@
-"""Built-in monochrome stroke icon set, tinted dynamically to the active theme.
+"""Unified geometric stroke iconography for LaserCraft Studio V2.
 
-All icons follow one unified geometric stroke style (24×24 viewBox, 1.65px rounded stroke)
-rendered via QSvgRenderer for razor-sharp rendering at every DPI and icon size.
+All icons share one cohesive 24×24 optical grid, rounded caps/joins, and dynamically
+adapt stroke weight & tint to the active ThemeSpec. Also generates crisp themed SVG
+control primitives (checkmarks, radio dots, chevrons) for Qt stylesheets.
 """
 
 from __future__ import annotations
+
+import hashlib
+import os
 
 from PyQt6.QtCore import QByteArray, QRectF, QSize, Qt
 from PyQt6.QtGui import QIcon, QIconEngine, QPainter, QPixmap
 from PyQt6.QtSvg import QSvgRenderer
 
+from lasercraft.core.paths import user_config_dir
+
 from . import theme
 
-# Each entry is the inner SVG markup on a 24×24 grid. "C" is replaced by the active tint color.
+# Each entry is inner SVG markup on a 24×24 grid. "C" is replaced by the active tint color.
 _ICONS: dict[str, str] = {
+    # --- navigation & workspaces -----------------------------------------
+    "home": '<path d="M3 10.5L12 3l9 7.5"/><path d="M5.5 9.5V20a1 1 0 001 1h4v-5.5h3V21h4a1 1 0 001-1V9.5"/>',
+    "convert": '<path d="M17 3l4 4-4 4"/><path d="M3 11V9a4 4 0 014-4h14"/><path d="M7 21l-4-4 4-4"/><path d="M21 13v2a4 4 0 01-4 4H3"/>',
+    "edit": '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/>',
+    "projects": '<rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><rect x="13" y="13" width="8" height="7" rx="1.5"/>',
+    "command": '<path d="M18 3a3 3 0 00-3 3v12a3 3 0 003 3 3 3 0 003-3 3 3 0 00-3-3H6a3 3 0 00-3 3 3 3 0 003 3 3 3 0 003-3V6a3 3 0 00-3-3 3 3 0 00-3 3 3 3 0 003 3h12a3 3 0 003-3 3 3 0 00-3-3z"/>',
+    "panel_left": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
+    "panel_right": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
+    "panel_bottom": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 14h18"/>',
+    "history": '<path d="M3 12a9 9 0 103-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3.2 2"/>',
+    "mix": '<circle cx="9" cy="9" r="5" fill="C" fill-opacity=".14"/><circle cx="15" cy="15" r="5" fill="C" fill-opacity=".14"/><path d="M13 6l5-2M6 18l5-2"/>',
+    "pin": '<path d="M12 17v5"/><path d="M9 11V4h6v7l2.5 3.5H6.5L9 11z"/>',
+    "star_fill": '<path d="M12 3l2.7 5.6 6.1.8-4.5 4.3 1.1 6.1L12 17l-5.4 2.8 1.1-6.1-4.5-4.3 6.1-.8z" fill="C" fill-opacity=".35"/>',
+    "tips": '<path d="M9 18h6M10 21h4M12 3a6 6 0 00-3.5 10.9c.7.5 1 1.2 1 2.1h5c0-.9.3-1.6 1-2.1A6 6 0 0012 3z"/>',
+    "sample": '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><polygon points="12,8 15.5,14.5 8.5,14.5" fill="C" fill-opacity=".22"/>',
+    "canvas_env": '<rect x="3" y="4" width="18" height="16" rx="2"/><rect x="7" y="7.5" width="10" height="9" rx="1" fill="C" fill-opacity=".18"/>',
+    "menu": '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    "arrow_right": '<path d="M5 12h14M13 6l6 6-6 6"/>',
     # --- tools -----------------------------------------------------------
     "select": '<path d="M5 3l14 8-6 1.6L10 19z" fill="C" fill-opacity=".16"/>',
     "direct_select": '<path d="M5 3l14 8-6 1.6L10 19z"/><circle cx="17.5" cy="18.5" r="2" fill="C"/>',
@@ -87,7 +111,7 @@ _ICONS: dict[str, str] = {
     "unlink": '<path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1M3 3l18 18"/>',
     "folder": '<path d="M3 6a2 2 0 012-2h4l2 2h8a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>',
     "file": '<path d="M14 3H6a1 1 0 00-1 1v16a1 1 0 001 1h12a1 1 0 001-1V8z"/><path d="M14 3v5h5"/>',
-    # --- Studio 2.1 Theme Studio, Preferences, Workspace & Toolbar Icons ---
+    # --- Studio Theme, Preferences, Workspace & Toolbar Icons ---
     "sun": '<circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M2 12h2.5M19.5 12H22M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/>',
     "moon": '<path d="M20 14.5A8 8 0 119.5 4a6.5 6.5 0 0010.5 10.5z"/>',
     "monitor": '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
@@ -101,7 +125,7 @@ _ICONS: dict[str, str] = {
     "gauge": '<path d="M4.5 17A8.5 8.5 0 1119.5 17"/><path d="M12 13l4-4"/><circle cx="12" cy="13" r="1.5" fill="C"/>',
     "sliders": '<path d="M4 7h4M12 7h8M4 12h10M18 12h2M4 17h6M14 17h6"/><circle cx="10" cy="7" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="12" cy="17" r="2"/>',
     "swatch": '<path d="M5 4h5a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z"/><path d="M12 8.5l4.3-2.5a2 2 0 012.7.7l2 3.5a2 2 0 01-.7 2.7L12 18"/><circle cx="7.5" cy="16.5" r="1" fill="C"/>',
-    "brand_laser": '<polygon points="12,2.5 20.5,7.3 20.5,16.7 12,21.5 3.5,16.7 3.5,7.3" fill="C" fill-opacity=".14"/><path d="M12 6.5v5.5l4.5 2.5M12 12L7.5 14.5"/><circle cx="12" cy="12" r="2" fill="C"/>',
+    "brand_laser": '<polygon points="12,2.2 20.5,7.1 20.5,16.9 12,21.8 3.5,16.9 3.5,7.1" fill="C" fill-opacity=".14"/><path d="M12 5.2v6.8l5.2 3M12 12L6.8 15"/><circle cx="12" cy="12" r="2.1" fill="C"/>',
     "keyboard": '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M10 10h.01M13 10h.01M16 10h.01M8 14h8"/>',
     "dock": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 15h18"/>',
     "separator_line": '<path d="M4 12h16" stroke-dasharray="3 3"/>',
@@ -190,7 +214,7 @@ _ICONS: dict[str, str] = {
     "power": '<path d="M12 3v9M6.3 6.3a8 8 0 1011.4 0"/>',
 }
 
-_cache: dict[tuple[str, str, int], QPixmap] = {}
+_cache: dict[tuple[str, str, int, float], QPixmap] = {}
 
 
 def register_icon(name: str, inner_svg: str) -> None:
@@ -202,20 +226,23 @@ def has_icon(name: str) -> bool:
     return name in _ICONS
 
 
-def svg_markup(name: str, color: str, stroke_width: float = 1.65) -> str:
+def svg_markup(name: str, color: str, stroke_width: float | None = None) -> str:
+    sw = stroke_width if stroke_width is not None else getattr(theme.current(), "icon_stroke", 1.65)
     inner = _ICONS.get(name, _ICONS["file"]).replace('"C"', f'"{color}"')
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
-        f'stroke="{color}" stroke-width="{stroke_width}" stroke-linecap="round" stroke-linejoin="round">{inner}</svg>'
+        f'stroke="{color}" stroke-width="{sw:.2f}" stroke-linecap="round" stroke-linejoin="round">{inner}</svg>'
     )
 
 
-def pixmap(name: str, size: int = 18, color: str | None = None) -> QPixmap:
-    color = color or theme.current().text
-    key = (name, color, size)
+def pixmap(name: str, size: int = 18, color: str | None = None, stroke_width: float | None = None) -> QPixmap:
+    pal = theme.current()
+    color = color or pal.text
+    sw = round(stroke_width if stroke_width is not None else getattr(pal, "icon_stroke", 1.65), 2)
+    key = (name, color, size, sw)
     pm = _cache.get(key)
     if pm is None:
-        renderer = QSvgRenderer(QByteArray(svg_markup(name, color).encode()))
+        renderer = QSvgRenderer(QByteArray(svg_markup(name, color, sw).encode()))
         pm = QPixmap(size, size)
         pm.fill(Qt.GlobalColor.transparent)
         p = QPainter(pm)
@@ -237,7 +264,6 @@ class _ThemedIconEngine(QIconEngine):
     def _resolve_color(self, mode: QIcon.Mode, state: QIcon.State) -> str:
         pal = theme.current()
         if self.color:
-            # Support dynamic semantic tokens like "accent", "accent_text", "danger"
             if not self.color.startswith("#") and hasattr(pal, self.color):
                 return str(getattr(pal, self.color))
             return self.color
@@ -251,7 +277,8 @@ class _ThemedIconEngine(QIconEngine):
 
     def paint(self, painter: QPainter, rect, mode, state) -> None:  # noqa: N802 (Qt API)
         color = self._resolve_color(mode, state)
-        renderer = QSvgRenderer(QByteArray(svg_markup(self.name, color).encode()))
+        sw = getattr(theme.current(), "icon_stroke", 1.65)
+        renderer = QSvgRenderer(QByteArray(svg_markup(self.name, color, sw).encode()))
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         renderer.render(painter, QRectF(rect))
@@ -276,3 +303,47 @@ def icon(name: str, color: str | None = None) -> QIcon:
 
 def clear_cache() -> None:
     _cache.clear()
+
+
+def ensure_qss_control_assets(accent_text: str, dim_text: str) -> dict[str, str]:
+    """Write crisp themed SVG indicator primitives for Qt QSS (checkbox, radio, dropdown).
+
+    Returns forward-slash file paths suitable for ``url(...)`` in stylesheets on Windows & Linux.
+    """
+    cache_dir = os.path.join(user_config_dir(), "ui_assets")
+    os.makedirs(cache_dir, exist_ok=True)
+    sig = hashlib.md5(f"{accent_text}:{dim_text}".encode()).hexdigest()[:10]
+
+    specs = {
+        "check": (
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none">'
+            f'<path d="M3.5 8.4L6.6 11.5L12.6 4.8" stroke="{accent_text}" stroke-width="2.1" '
+            f'stroke-linecap="round" stroke-linejoin="round"/></svg>'
+        ),
+        "radio": (
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none">'
+            f'<circle cx="8" cy="8" r="3.4" fill="{accent_text}"/></svg>'
+        ),
+        "chevron_down": (
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none">'
+            f'<path d="M4.5 6.2L8 9.8L11.5 6.2" stroke="{dim_text}" stroke-width="1.65" '
+            f'stroke-linecap="round" stroke-linejoin="round"/></svg>'
+        ),
+        "chevron_up": (
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none">'
+            f'<path d="M4.5 9.8L8 6.2L11.5 9.8" stroke="{dim_text}" stroke-width="1.65" '
+            f'stroke-linecap="round" stroke-linejoin="round"/></svg>'
+        ),
+    }
+
+    paths: dict[str, str] = {}
+    for key, content in specs.items():
+        fpath = os.path.join(cache_dir, f"{key}_{sig}.svg")
+        if not os.path.isfile(fpath):
+            try:
+                with open(fpath, "w", encoding="utf-8") as f:
+                    f.write(content)
+            except OSError:
+                pass
+        paths[key] = fpath.replace("\\", "/")
+    return paths

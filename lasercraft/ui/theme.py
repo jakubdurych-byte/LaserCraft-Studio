@@ -1,12 +1,14 @@
-"""Centralized Design System, Theme Engine, Built-in Themes & Stylesheet Generator.
+"""Centralized Design System V2, Expressive Theme Engine & Stylesheet Compiler.
 
 Provides:
-- ``ThemeSpec`` (also aliased as ``Palette`` for backward compatibility) containing all
-  color, gradient, atmosphere, spacing, radius, typography, and animation tokens.
-- 15 distinct hand-crafted built-in themes + Automatic System Theme + harmonious Random
-  Theme Generator + safe JSON custom theme persistence/import/export.
-- ``ThemeManager`` singleton emitting Qt signals on live theme changes.
-- ``build_stylesheet()`` generating a cohesive, token-driven PyQt6 stylesheet.
+- ``ThemeSpec`` (aliased as ``Palette``) controlling color palettes, surface hierarchy,
+  panel/toolbar/canvas styles, icon weight, typography stacks, spacing, radii & motion.
+- 18 distinct hand-crafted built-in themes (from minimal architectural monochrome to
+  atmospheric studio palettes & editorial light surfaces) + OS System Auto + harmonious
+  Random Theme Generator + Component Mixer (combine Palette, Atmosphere, Geometry & Type
+  from any themes) + JSON import/export.
+- ``build_stylesheet()`` compiling a refined, token-driven PyQt6 stylesheet with real
+  vector checkmarks, radio dots, and dropdown chevrons.
 """
 
 from __future__ import annotations
@@ -29,13 +31,15 @@ from lasercraft.core.paths import user_themes_dir
 _HEX_RE = re.compile(r"^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 
 DEFAULT_FONT_STACK = (
-    '"Segoe UI Variable Text", "Segoe UI", "Inter", "SF Pro Text", "Cantarell", "Noto Sans", sans-serif'
+    '"Segoe UI Variable Text", "Inter", "SF Pro Text", "Segoe UI", "Cantarell", "Noto Sans", sans-serif'
+)
+DEFAULT_HEADING_STACK = (
+    '"Segoe UI Variable Display", "Inter", "SF Pro Display", "Segoe UI", "Cantarell", "Noto Sans", sans-serif'
 )
 MONO_FONT_STACK = '"Cascadia Code", "JetBrains Mono", "Consolas", "Fira Code", monospace'
 
-# Spacing scale (px) kept for compatibility; dynamic panels also read current().ui_spacing
 SPACE_XS, SPACE_S, SPACE_M, SPACE_L, SPACE_XL = 2, 4, 8, 12, 16
-RADIUS = 8
+RADIUS = 7
 
 
 # ======================================================================
@@ -49,7 +53,6 @@ def sanitize_hex(value: Any, fallback: str) -> str:
     if isinstance(value, str):
         s = value.strip()
         if len(s) == 4 and s.startswith("#"):
-            # expand #RGB -> #RRGGBB
             r, g, b = s[1], s[2], s[3]
             cand = f"#{r}{r}{g}{g}{b}{b}"
             if _HEX_RE.match(cand):
@@ -72,15 +75,17 @@ def rgb_to_hex(r: int, g: int, b: int) -> str:
 
 
 def hex_to_hsv(hex_color: str) -> tuple[float, float, float]:
-    """Return (hue 0..360, sat 0..100, val 0..100)."""
     r, g, b = hex_to_rgb(hex_color)
     h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
     return h * 360.0, s * 100.0, v * 100.0
 
 
 def hsv_to_hex(h: float, s: float, v: float) -> str:
-    """Accept (hue 0..360, sat 0..100, val 0..100)."""
-    r, g, b = colorsys.hsv_to_rgb((h % 360.0) / 360.0, max(0.0, min(1.0, s / 100.0)), max(0.0, min(1.0, v / 100.0)))
+    r, g, b = colorsys.hsv_to_rgb(
+        (h % 360.0) / 360.0,
+        max(0.0, min(1.0, s / 100.0)),
+        max(0.0, min(1.0, v / 100.0)),
+    )
     return rgb_to_hex(r * 255.0, g * 255.0, b * 255.0)
 
 
@@ -127,7 +132,7 @@ def best_contrast_text(bg_hex: str) -> str:
 
 
 # ======================================================================
-# Theme Specification (Centralized Design Tokens)
+# Theme Specification (Centralized Design Tokens V2)
 # ======================================================================
 COLOR_FIELDS: tuple[str, ...] = (
     "accent",
@@ -160,10 +165,46 @@ COLOR_FIELDS: tuple[str, ...] = (
     "gradient_end",
 )
 
+PALETTE_GROUP_FIELDS: tuple[str, ...] = ("dark",) + COLOR_FIELDS
+ATMOSPHERE_GROUP_FIELDS: tuple[str, ...] = (
+    "gradient_enabled",
+    "gradient_angle",
+    "ambient_glow",
+    "surface_texture",
+    "background_effect",
+    "canvas_style",
+    "panel_style",
+    "toolbar_style",
+    "shadow_intensity",
+    "blur_intensity",
+    "transparency",
+)
+GEOMETRY_GROUP_FIELDS: tuple[str, ...] = (
+    "corner_radius",
+    "border_width",
+    "ui_spacing",
+    "panel_spacing",
+    "button_height",
+    "icon_size",
+    "icon_stroke",
+    "density",
+)
+TYPOGRAPHY_GROUP_FIELDS: tuple[str, ...] = (
+    "font_family",
+    "heading_font",
+    "mono_font",
+    "font_size",
+    "font_weight",
+    "animations_enabled",
+    "reduced_motion",
+    "animation_speed",
+    "animation_intensity",
+)
+
 
 @dataclass(frozen=True)
 class ThemeSpec:
-    """Complete, self-contained visual identity specification for LaserCraft Studio."""
+    """Complete, self-contained visual identity specification for LaserCraft Studio V2."""
 
     # Metadata
     key: str
@@ -173,65 +214,71 @@ class ThemeSpec:
     author: str = "LaserCraft Studio"
     builtin: bool = True
 
-    # Core surfaces & chrome
-    window: str = "#111218"
-    panel: str = "#171923"
-    panel_alt: str = "#1e2130"
-    sidebar: str = "#141620"
-    toolbar: str = "#151722"
-    pasteboard: str = "#0c0d12"
+    # Core surfaces & architectural luminance planes
+    window: str = "#0e1016"
+    panel: str = "#141720"
+    panel_alt: str = "#1b1f2b"
+    sidebar: str = "#11131b"
+    toolbar: str = "#12151e"
+    pasteboard: str = "#090a0f"
 
     # Interactive controls
-    field: str = "#212434"
-    field_hover: str = "#2a2e42"
-    button: str = "#232738"
-    button_hover: str = "#2d3247"
-    selection: str = "#332957"
-    highlight: str = "#262040"
+    field: str = "#1b1f2c"
+    field_hover: str = "#24293a"
+    button: str = "#1d2130"
+    button_hover: str = "#272c3f"
+    selection: str = "#2a2448"
+    highlight: str = "#201c36"
 
-    # Borders & dividers
-    border: str = "#292d3f"
-    border_strong: str = "#3d435c"
-    divider: str = "#242838"
+    # Hairline borders & dividers
+    border: str = "#242838"
+    border_strong: str = "#363c52"
+    divider: str = "#1e2230"
 
     # Typography colors
-    text: str = "#eceef5"
-    text_dim: str = "#a6adc8"
-    text_faint: str = "#6c738f"
+    text: str = "#edf0f7"
+    text_dim: str = "#9aa3bc"
+    text_faint: str = "#636b84"
 
     # Accents & semantic states
-    accent: str = "#8b5cf6"
+    accent: str = "#7c5cff"
     accent_secondary: str = "#38bdf8"
-    accent_hover: str = "#9f75ff"
+    accent_hover: str = "#9074ff"
     accent_text: str = "#ffffff"
-    danger: str = "#f43f5e"
+    danger: str = "#ef4444"
     warning: str = "#f59e0b"
     success: str = "#22c55e"
     info: str = "#38bdf8"
 
-    # Gradients & Atmosphere
-    gradient_enabled: bool = True
-    gradient_start: str = "#8b5cf6"
+    # Gradients, Surfaces & Canvas Environment
+    gradient_enabled: bool = False
+    gradient_start: str = "#7c5cff"
     gradient_end: str = "#38bdf8"
     gradient_angle: int = 135
     ambient_glow: bool = True
     surface_texture: str = "dots"  # none | dots | grid | grain
     background_effect: str = "ambient_mesh"  # none | ambient_mesh | aurora_wave | dot_field | constellation
+    panel_style: str = "flat"  # flat | elevated | bordered | glass
+    toolbar_style: str = "solid"  # solid | floating | minimal
+    canvas_style: str = "micro_dots"  # studio_matte | micro_dots | blueprint | vignette | clean
 
-    # Geometry & Spacing
-    corner_radius: int = 8
+    # Geometry, Iconography & Spacing
+    corner_radius: int = 7
     border_width: int = 1
     ui_spacing: int = 8
     panel_spacing: int = 10
-    button_height: int = 30
+    button_height: int = 29
     icon_size: int = 18
+    icon_stroke: float = 1.65  # 1.2..2.2
     density: str = "comfortable"  # compact | comfortable | spacious
-    shadow_intensity: int = 48  # 0..100
-    blur_intensity: int = 30  # 0..100
-    transparency: int = 0  # 0..30 (subtle translucent chrome/window opacity)
+    shadow_intensity: int = 52  # 0..100
+    blur_intensity: int = 28  # 0..100
+    transparency: int = 0  # 0..30
 
     # Typography
-    font_family: str = ""  # empty = platform UI stack
+    font_family: str = ""
+    heading_font: str = ""
+    mono_font: str = ""
     font_size: int = 12
     font_weight: int = 400
 
@@ -250,7 +297,6 @@ class ThemeSpec:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any], *, fallback: "ThemeSpec | None" = None, builtin: bool = False) -> "ThemeSpec":
-        """Safely construct a ThemeSpec from arbitrary JSON data with strict validation."""
         base = fallback or BUILTIN_THEMES[DEFAULT_THEME]
         if not isinstance(data, dict):
             return replace(base, builtin=builtin)
@@ -269,7 +315,7 @@ class ThemeSpec:
                 kwargs[name] = bool(val)
             elif name == "builtin":
                 kwargs[name] = builtin
-            elif name in ("key", "name", "description", "author", "font_family"):
+            elif name in ("key", "name", "description", "author", "font_family", "heading_font", "mono_font"):
                 kwargs[name] = str(val).strip() if val is not None else getattr(base, name)
             elif name == "surface_texture":
                 kwargs[name] = val if val in ("none", "dots", "grid", "grain") else base.surface_texture
@@ -278,6 +324,16 @@ class ThemeSpec:
                     val
                     if val in ("none", "ambient_mesh", "aurora_wave", "dot_field", "constellation")
                     else base.background_effect
+                )
+            elif name == "panel_style":
+                kwargs[name] = val if val in ("flat", "elevated", "bordered", "glass") else base.panel_style
+            elif name == "toolbar_style":
+                kwargs[name] = val if val in ("solid", "floating", "minimal") else base.toolbar_style
+            elif name == "canvas_style":
+                kwargs[name] = (
+                    val
+                    if val in ("studio_matte", "micro_dots", "blueprint", "vignette", "clean")
+                    else base.canvas_style
                 )
             elif name == "density":
                 kwargs[name] = val if val in ("compact", "comfortable", "spacious") else base.density
@@ -288,6 +344,11 @@ class ThemeSpec:
                     kwargs[name] = max(0.3, min(3.0, float(val)))
                 except (TypeError, ValueError):
                     kwargs[name] = base.animation_speed
+            elif name == "icon_stroke":
+                try:
+                    kwargs[name] = round(max(1.15, min(2.25, float(val))), 2)
+                except (TypeError, ValueError):
+                    kwargs[name] = base.icon_stroke
             elif name in (
                 "gradient_angle",
                 "corner_radius",
@@ -330,7 +391,6 @@ class ThemeSpec:
         return cls(**kwargs)
 
 
-# Backward compatibility alias
 Palette = ThemeSpec
 
 
@@ -339,117 +399,285 @@ def _slugify(name: str) -> str:
     return slug or "custom_theme"
 
 
+def mix_themes(
+    base: ThemeSpec,
+    *,
+    palette_from: ThemeSpec | None = None,
+    atmosphere_from: ThemeSpec | None = None,
+    geometry_from: ThemeSpec | None = None,
+    typography_from: ThemeSpec | None = None,
+) -> ThemeSpec:
+    """Combine independent visual layers from different themes into one coherent ThemeSpec."""
+    updates: dict[str, Any] = {}
+    for src, grp in (
+        (palette_from, PALETTE_GROUP_FIELDS),
+        (atmosphere_from, ATMOSPHERE_GROUP_FIELDS),
+        (geometry_from, GEOMETRY_GROUP_FIELDS),
+        (typography_from, TYPOGRAPHY_GROUP_FIELDS),
+    ):
+        if src is not None:
+            for fname in grp:
+                updates[fname] = getattr(src, fname)
+    return replace(base, **updates)
+
+
 # ======================================================================
-# 15 Hand-Crafted Built-in Themes (Each with Distinct Identity)
+# 18 Distinct Hand-Crafted Built-in Themes
 # ======================================================================
 BUILTIN_THEMES: dict[str, ThemeSpec] = {
+    "laser_forge": ThemeSpec(
+        key="laser_forge",
+        name="Laser Forge",
+        dark=True,
+        description="Signature LaserCraft carbon-titanium atelier with precision amber laser accents.",
+        window="#101012",
+        panel="#161619",
+        panel_alt="#1f1f24",
+        sidebar="#121215",
+        toolbar="#141417",
+        pasteboard="#0a0a0c",
+        field="#202025",
+        field_hover="#292930",
+        button="#222228",
+        button_hover="#2d2d35",
+        selection="#3b2c14",
+        highlight="#2b2110",
+        border="#292930",
+        border_strong="#3f3f4a",
+        divider="#222228",
+        text="#f2f1ed",
+        text_dim="#a5a39e",
+        text_faint="#696762",
+        accent="#f59e0b",
+        accent_secondary="#fb923c",
+        accent_hover="#fbbf24",
+        accent_text="#140f04",
+        danger="#ef4444",
+        warning="#fbbf24",
+        success="#34d399",
+        info="#38bdf8",
+        gradient_enabled=False,
+        gradient_start="#f59e0b",
+        gradient_end="#f97316",
+        gradient_angle=135,
+        ambient_glow=True,
+        surface_texture="grid",
+        background_effect="ambient_mesh",
+        panel_style="bordered",
+        toolbar_style="solid",
+        canvas_style="blueprint",
+        corner_radius=6,
+        border_width=1,
+        icon_stroke=1.7,
+        shadow_intensity=58,
+    ),
+    "studio_slate": ThemeSpec(
+        key="studio_slate",
+        name="Studio Slate",
+        dark=True,
+        description="Ultra-clean architectural neutral dark built for focused creative precision.",
+        window="#131417",
+        panel="#191b1f",
+        panel_alt="#21242a",
+        sidebar="#15171b",
+        toolbar="#17191d",
+        pasteboard="#0d0e10",
+        field="#23262d",
+        field_hover="#2d313a",
+        button="#24272f",
+        button_hover="#2f333e",
+        selection="#1e3152",
+        highlight="#1a263d",
+        border="#292d36",
+        border_strong="#3d4350",
+        divider="#22252d",
+        text="#eff1f5",
+        text_dim="#9ba2b0",
+        text_faint="#646b78",
+        accent="#3b82f6",
+        accent_secondary="#60a5fa",
+        accent_hover="#5b98ff",
+        accent_text="#ffffff",
+        danger="#ef4444",
+        warning="#f59e0b",
+        success="#22c55e",
+        info="#38bdf8",
+        gradient_enabled=False,
+        gradient_start="#3b82f6",
+        gradient_end="#60a5fa",
+        gradient_angle=135,
+        ambient_glow=False,
+        surface_texture="none",
+        background_effect="none",
+        panel_style="flat",
+        toolbar_style="minimal",
+        canvas_style="studio_matte",
+        corner_radius=6,
+        border_width=1,
+        icon_stroke=1.55,
+        shadow_intensity=45,
+    ),
     "midnight_studio": ThemeSpec(
         key="midnight_studio",
         name="Midnight Studio",
         dark=True,
-        description="Velvet indigo charcoal with amethyst purple accents and soft sapphire highlights.",
-        window="#101119",
-        panel="#161824",
-        panel_alt="#1d2030",
-        sidebar="#131520",
-        toolbar="#141622",
-        pasteboard="#0b0c12",
-        field="#202436",
-        field_hover="#292e45",
-        button="#222639",
-        button_hover="#2c314a",
-        selection="#32285a",
-        highlight="#231e3d",
-        border="#282c42",
-        border_strong="#3e4566",
-        divider="#222638",
-        text="#eef0f8",
-        text_dim="#a4acc9",
-        text_faint="#69708d",
-        accent="#7c4dff",
+        description="Refined deep indigo-obsidian surfaces with restrained violet focus and soft depth.",
+        window="#0e1017",
+        panel="#141721",
+        panel_alt="#1c202e",
+        sidebar="#11131c",
+        toolbar="#131620",
+        pasteboard="#090b10",
+        field="#1d2130",
+        field_hover="#262b3e",
+        button="#1f2434",
+        button_hover="#292f45",
+        selection="#2c244f",
+        highlight="#211c3a",
+        border="#25293b",
+        border_strong="#39405b",
+        divider="#1e2231",
+        text="#edf0f7",
+        text_dim="#9ca4bd",
+        text_faint="#636b85",
+        accent="#6d4aff",
         accent_secondary="#38bdf8",
-        accent_hover="#946bff",
+        accent_hover="#8364ff",
         accent_text="#ffffff",
         danger="#f43f5e",
         warning="#f59e0b",
         success="#22c55e",
         info="#38bdf8",
-        gradient_enabled=True,
-        gradient_start="#7c4dff",
+        gradient_enabled=False,
+        gradient_start="#7c5cff",
         gradient_end="#38bdf8",
         gradient_angle=135,
         ambient_glow=True,
         surface_texture="dots",
         background_effect="ambient_mesh",
-        corner_radius=8,
+        panel_style="flat",
+        toolbar_style="solid",
+        canvas_style="micro_dots",
+        corner_radius=7,
         border_width=1,
+        icon_stroke=1.6,
         shadow_intensity=55,
+    ),
+    "alabaster_atelier": ThemeSpec(
+        key="alabaster_atelier",
+        name="Alabaster Atelier",
+        dark=False,
+        description="Gallery-grade editorial daylight workspace with ink-black controls and warm stone planes.",
+        window="#f3f1ec",
+        panel="#fcfbf9",
+        panel_alt="#ece9e2",
+        sidebar="#f6f4ef",
+        toolbar="#f8f6f2",
+        pasteboard="#e5e2da",
+        field="#ffffff",
+        field_hover="#f3f1eb",
+        button="#f0ede6",
+        button_hover="#e5e1d8",
+        selection="#e2ddd3",
+        highlight="#ede9e0",
+        border="#dcd8ce",
+        border_strong="#bfbab0",
+        divider="#e6e2d9",
+        text="#18181b",
+        text_dim="#575550",
+        text_faint="#8e8a82",
+        accent="#18181b",
+        accent_secondary="#c25934",
+        accent_hover="#313136",
+        accent_text="#ffffff",
+        danger="#dc2626",
+        warning="#c27803",
+        success="#15803d",
+        info="#0369a1",
+        gradient_enabled=False,
+        gradient_start="#18181b",
+        gradient_end="#3f3f46",
+        gradient_angle=135,
+        ambient_glow=False,
+        surface_texture="none",
+        background_effect="dot_field",
+        panel_style="elevated",
+        toolbar_style="minimal",
+        canvas_style="clean",
+        corner_radius=6,
+        border_width=1,
+        icon_stroke=1.55,
+        shadow_intensity=22,
     ),
     "obsidian": ThemeSpec(
         key="obsidian",
         name="Obsidian",
         dark=True,
-        description="Architectural ultra-dark monochrome with restrained platinum contrast and zero noise.",
-        window="#0b0c0e",
+        description="Architectural ultra-dark monochrome with razor-sharp platinum contrast and zero noise.",
+        window="#0a0b0d",
         panel="#111215",
-        panel_alt="#17191d",
-        sidebar="#0e0f12",
-        toolbar="#101114",
-        pasteboard="#070809",
+        panel_alt="#181a1f",
+        sidebar="#0d0e11",
+        toolbar="#0f1013",
+        pasteboard="#060708",
         field="#1a1c21",
-        field_hover="#23262d",
-        button="#1b1d22",
-        button_hover="#252830",
-        selection="#2a2d36",
-        highlight="#1f2229",
-        border="#22252b",
-        border_strong="#383c46",
-        divider="#1d2026",
-        text="#eceef2",
-        text_dim="#9ba0ac",
-        text_faint="#616672",
-        accent="#d6dae3",
+        field_hover="#24272f",
+        button="#1b1d23",
+        button_hover="#262932",
+        selection="#2b2e38",
+        highlight="#1f222a",
+        border="#22252c",
+        border_strong="#3a3e4a",
+        divider="#1b1e24",
+        text="#eff1f5",
+        text_dim="#989da9",
+        text_faint="#5f6470",
+        accent="#e2e6ef",
         accent_secondary="#8b92a1",
-        accent_hover="#edf0f5",
-        accent_text="#0d0e11",
+        accent_hover="#ffffff",
+        accent_text="#0a0b0d",
         danger="#e55353",
         warning="#d89b3c",
         success="#4fb37a",
         info="#8b9bb4",
         gradient_enabled=False,
-        gradient_start="#d6dae3",
+        gradient_start="#e2e6ef",
         gradient_end="#7d8494",
         gradient_angle=120,
         ambient_glow=False,
         surface_texture="none",
         background_effect="none",
-        corner_radius=4,
+        panel_style="flat",
+        toolbar_style="minimal",
+        canvas_style="studio_matte",
+        corner_radius=3,
         border_width=1,
-        shadow_intensity=30,
+        icon_stroke=1.45,
+        shadow_intensity=28,
     ),
     "aurora": ThemeSpec(
         key="aurora",
         name="Aurora",
         dark=True,
-        description="Polar night blues illuminated by northern teal and cyan luminous gradients.",
-        window="#09111e",
-        panel="#0e182a",
-        panel_alt="#14223a",
-        sidebar="#0b1524",
-        toolbar="#0d1728",
-        pasteboard="#060c16",
+        description="Polar night blues illuminated by northern teal and luminous cyan gradients.",
+        window="#08101c",
+        panel="#0d1728",
+        panel_alt="#142239",
+        sidebar="#0a1322",
+        toolbar="#0c1626",
+        pasteboard="#050b14",
         field="#162640",
-        field_hover="#1e3252",
+        field_hover="#1e3254",
         button="#172844",
-        button_hover="#20365a",
+        button_hover="#21375c",
         selection="#124152",
         highlight="#0f3040",
-        border="#1c2f4d",
+        border="#1b2e4c",
         border_strong="#2c4870",
-        divider="#172740",
+        divider="#16263f",
         text="#e6f4f8",
-        text_dim="#8eb2c7",
-        text_faint="#54748a",
+        text_dim="#8cb0c6",
+        text_faint="#537389",
         accent="#14b8a6",
         accent_secondary="#22d3ee",
         accent_hover="#2dd4bf",
@@ -460,35 +688,39 @@ BUILTIN_THEMES: dict[str, ThemeSpec] = {
         info="#38bdf8",
         gradient_enabled=True,
         gradient_start="#14b8a6",
-        gradient_end="#38bdf8",
+        gradient_end="#0ea5e9",
         gradient_angle=130,
         ambient_glow=True,
         surface_texture="dots",
         background_effect="aurora_wave",
+        panel_style="glass",
+        toolbar_style="floating",
+        canvas_style="micro_dots",
         corner_radius=10,
         border_width=1,
+        icon_stroke=1.65,
         shadow_intensity=60,
     ),
     "cyberpunk": ThemeSpec(
         key="cyberpunk",
         name="Cyberpunk",
         dark=True,
-        description="Crisp neo-noir slate energized by refined magenta, electric cyan, and violet precision.",
-        window="#0d0b16",
-        panel="#141022",
-        panel_alt="#1c1630",
-        sidebar="#100d1c",
-        toolbar="#120f20",
-        pasteboard="#080710",
-        field="#1f1936",
-        field_hover="#2a2148",
-        button="#211b3a",
-        button_hover="#2d2450",
+        description="Sharp neo-noir slate energized by hot magenta, electric cyan, and blueprint precision.",
+        window="#0c0a15",
+        panel="#130f21",
+        panel_alt="#1b152f",
+        sidebar="#0f0c1b",
+        toolbar="#110e1f",
+        pasteboard="#07060e",
+        field="#1e1835",
+        field_hover="#292047",
+        button="#201a39",
+        button_hover="#2c234e",
         selection="#461b4f",
         highlight="#2e163d",
-        border="#302552",
+        border="#2f2450",
         border_strong="#523c84",
-        divider="#261d42",
+        divider="#251c40",
         text="#f5ecff",
         text_dim="#b5a3d4",
         text_faint="#766396",
@@ -507,8 +739,12 @@ BUILTIN_THEMES: dict[str, ThemeSpec] = {
         ambient_glow=True,
         surface_texture="grid",
         background_effect="constellation",
-        corner_radius=3,
+        panel_style="bordered",
+        toolbar_style="solid",
+        canvas_style="blueprint",
+        corner_radius=2,
         border_width=1,
+        icon_stroke=1.8,
         shadow_intensity=65,
     ),
     "forest": ThemeSpec(
@@ -516,21 +752,21 @@ BUILTIN_THEMES: dict[str, ThemeSpec] = {
         name="Forest",
         dark=True,
         description="Deep evergreen pine surfaces paired with serene emerald and warm moss accents.",
-        window="#0d1511",
-        panel="#121e18",
-        panel_alt="#192820",
-        sidebar="#101a15",
-        toolbar="#111c16",
-        pasteboard="#09100c",
-        field="#1d2f26",
-        field_hover="#253c30",
-        button="#1e3127",
-        button_hover="#284033",
+        window="#0c1410",
+        panel="#111d17",
+        panel_alt="#18271f",
+        sidebar="#0f1914",
+        toolbar="#101b15",
+        pasteboard="#080f0b",
+        field="#1c2e25",
+        field_hover="#243b2f",
+        button="#1d3026",
+        button_hover="#273f32",
         selection="#1b4332",
         highlight="#163226",
-        border="#23392e",
-        border_strong="#365747",
-        divider="#1d3026",
+        border="#22382d",
+        border_strong="#355646",
+        divider="#1c2f25",
         text="#e6f2ec",
         text_dim="#9ab5a7",
         text_faint="#617a6d",
@@ -542,37 +778,41 @@ BUILTIN_THEMES: dict[str, ThemeSpec] = {
         warning="#e5b567",
         success="#52c987",
         info="#6bc4b8",
-        gradient_enabled=True,
+        gradient_enabled=False,
         gradient_start="#10b981",
         gradient_end="#84cc16",
         gradient_angle=140,
         ambient_glow=True,
         surface_texture="dots",
         background_effect="dot_field",
+        panel_style="elevated",
+        toolbar_style="floating",
+        canvas_style="vignette",
         corner_radius=9,
         border_width=1,
+        icon_stroke=1.6,
         shadow_intensity=45,
     ),
     "lavender_dreams": ThemeSpec(
         key="lavender_dreams",
         name="Lavender Dreams",
         dark=True,
-        description="Dreamy twilight lavender surfaces with pastel orchid and soft rose highlights.",
-        window="#161221",
-        panel="#1d182c",
-        panel_alt="#26203a",
-        sidebar="#191526",
-        toolbar="#1b1629",
-        pasteboard="#110e1a",
-        field="#2b2442",
-        field_hover="#362e52",
-        button="#2d2645",
-        button_hover="#393157",
+        description="Soft twilight amethyst surfaces with pastel orchid and delicate rose gradients.",
+        window="#151120",
+        panel="#1c172b",
+        panel_alt="#251f39",
+        sidebar="#181425",
+        toolbar="#1a1528",
+        pasteboard="#100d19",
+        field="#2a2341",
+        field_hover="#352d51",
+        button="#2c2544",
+        button_hover="#383056",
         selection="#483069",
         highlight="#33244f",
-        border="#352d50",
-        border_strong="#524678",
-        divider="#2c2544",
+        border="#342c4f",
+        border_strong="#514577",
+        divider="#2b2443",
         text="#f3eefc",
         text_dim="#b8aad4",
         text_faint="#7f719c",
@@ -591,30 +831,34 @@ BUILTIN_THEMES: dict[str, ThemeSpec] = {
         ambient_glow=True,
         surface_texture="dots",
         background_effect="constellation",
+        panel_style="glass",
+        toolbar_style="floating",
+        canvas_style="micro_dots",
         corner_radius=12,
         border_width=1,
+        icon_stroke=1.55,
         shadow_intensity=55,
     ),
     "crimson": ThemeSpec(
         key="crimson",
         name="Crimson",
         dark=True,
-        description="Editorial dark neutral surfaces accented with dramatic crimson and warm ember.",
-        window="#121012",
-        panel="#19161a",
-        panel_alt="#221e23",
-        sidebar="#151216",
-        toolbar="#171418",
-        pasteboard="#0c0a0d",
-        field="#262128",
-        field_hover="#322b35",
-        button="#29232b",
-        button_hover="#362e39",
+        description="Editorial dark charcoal surfaces punctuated with bold crimson and ember warmth.",
+        window="#110f11",
+        panel="#181519",
+        panel_alt="#211d22",
+        sidebar="#141115",
+        toolbar="#161317",
+        pasteboard="#0b090c",
+        field="#252027",
+        field_hover="#312a34",
+        button="#28222a",
+        button_hover="#352d38",
         selection="#4f1c2b",
         highlight="#361620",
-        border="#322b34",
-        border_strong="#524354",
-        divider="#29232b",
+        border="#312a33",
+        border_strong="#514253",
+        divider="#28222a",
         text="#f2ecef",
         text_dim="#b5a8b0",
         text_faint="#7a6d75",
@@ -626,37 +870,41 @@ BUILTIN_THEMES: dict[str, ThemeSpec] = {
         warning="#f59e0b",
         success="#34d399",
         info="#60a5fa",
-        gradient_enabled=True,
+        gradient_enabled=False,
         gradient_start="#e11d48",
         gradient_end="#f97316",
         gradient_angle=135,
         ambient_glow=True,
         surface_texture="grain",
         background_effect="ambient_mesh",
-        corner_radius=6,
+        panel_style="bordered",
+        toolbar_style="solid",
+        canvas_style="vignette",
+        corner_radius=5,
         border_width=1,
+        icon_stroke=1.7,
         shadow_intensity=52,
     ),
     "ocean": ThemeSpec(
         key="ocean",
         name="Ocean",
         dark=True,
-        description="Deep marine navy and pelagic slate with vibrant ocean blue and turquoise shimmer.",
-        window="#091521",
-        panel="#0f1f30",
-        panel_alt="#162b40",
-        sidebar="#0c1927",
-        toolbar="#0e1d2d",
-        pasteboard="#061019",
-        field="#193148",
-        field_hover="#213f5c",
-        button="#1b344d",
-        button_hover="#244464",
+        description="Deep marine navy and pelagic slate with crisp ocean blue and turquoise accents.",
+        window="#081420",
+        panel="#0e1e2f",
+        panel_alt="#152a3f",
+        sidebar="#0b1826",
+        toolbar="#0d1c2c",
+        pasteboard="#050f18",
+        field="#183047",
+        field_hover="#203e5b",
+        button="#1a334c",
+        button_hover="#234363",
         selection="#13486b",
         highlight="#103650",
-        border="#1f3b57",
-        border_strong="#315a80",
-        divider="#193047",
+        border="#1e3a56",
+        border_strong="#30597f",
+        divider="#182f46",
         text="#e6f2fa",
         text_dim="#92b6cf",
         text_faint="#587b96",
@@ -670,38 +918,42 @@ BUILTIN_THEMES: dict[str, ThemeSpec] = {
         info="#38bdf8",
         gradient_enabled=True,
         gradient_start="#0284c7",
-        gradient_end="#2dd4bf",
+        gradient_end="#14b8a6",
         gradient_angle=135,
         ambient_glow=True,
         surface_texture="dots",
         background_effect="aurora_wave",
-        corner_radius=9,
+        panel_style="elevated",
+        toolbar_style="solid",
+        canvas_style="micro_dots",
+        corner_radius=8,
         border_width=1,
+        icon_stroke=1.6,
         shadow_intensity=52,
     ),
     "warm_minimal": ThemeSpec(
         key="warm_minimal",
         name="Warm Minimal",
         dark=False,
-        description="Tactile studio linen, warm stone panels, and refined terracotta accents.",
-        window="#efeae2",
-        panel="#f9f6f0",
-        panel_alt="#f1ece3",
-        sidebar="#f4efe7",
-        toolbar="#f6f2eb",
-        pasteboard="#e4ddd2",
+        description="Tactile studio linen, warm travertine surfaces, and crafted terracotta accents.",
+        window="#ede7de",
+        panel="#f8f4ee",
+        panel_alt="#efe9df",
+        sidebar="#f2ede4",
+        toolbar="#f5f0e8",
+        pasteboard="#e2dad0",
         field="#ffffff",
-        field_hover="#f5f0e8",
-        button="#f2ece2",
-        button_hover="#e8dfd2",
+        field_hover="#f4efe6",
+        button="#efe8dd",
+        button_hover="#e5dccd",
         selection="#f0d9cc",
         highlight="#f7e8df",
-        border="#dcd4c7",
-        border_strong="#c2b7a6",
-        divider="#e3dbd0",
-        text="#2b2622",
-        text_dim="#655c54",
-        text_faint="#978d82",
+        border="#dad1c3",
+        border_strong="#bfb3a1",
+        divider="#e1d8cb",
+        text="#292420",
+        text_dim="#635a52",
+        text_faint="#948a7f",
         accent="#c85a32",
         accent_secondary="#9e7652",
         accent_hover="#b44d28",
@@ -710,37 +962,41 @@ BUILTIN_THEMES: dict[str, ThemeSpec] = {
         warning="#b97718",
         success="#2f855a",
         info="#3b7ca5",
-        gradient_enabled=True,
+        gradient_enabled=False,
         gradient_start="#c85a32",
         gradient_end="#d98a4e",
         gradient_angle=135,
         ambient_glow=False,
         surface_texture="grain",
         background_effect="dot_field",
+        panel_style="elevated",
+        toolbar_style="floating",
+        canvas_style="vignette",
         corner_radius=8,
         border_width=1,
+        icon_stroke=1.55,
         shadow_intensity=24,
     ),
     "nord": ThemeSpec(
         key="nord",
         name="Nord Studio",
         dark=True,
-        description="Arctic blue-gray calm inspired by Polar Night and Frost palettes.",
-        window="#242933",
-        panel="#2e3440",
-        panel_alt="#353c4a",
-        sidebar="#292e39",
-        toolbar="#2b313c",
-        pasteboard="#1f242d",
-        field="#3b4252",
-        field_hover="#434c5e",
-        button="#3b4252",
-        button_hover="#465063",
+        description="Calm Nordic slate inspired by Polar Night and Arctic Frost palettes.",
+        window="#232832",
+        panel="#2d3340",
+        panel_alt="#343b49",
+        sidebar="#282d38",
+        toolbar="#2a303b",
+        pasteboard="#1e232c",
+        field="#3a4151",
+        field_hover="#424b5d",
+        button="#3a4151",
+        button_hover="#454f62",
         selection="#3b5369",
         highlight="#344657",
-        border="#404859",
-        border_strong="#525d73",
-        divider="#373e4d",
+        border="#3f4758",
+        border_strong="#515c72",
+        divider="#363d4c",
         text="#eceff4",
         text_dim="#b8c2d4",
         text_faint="#7b879e",
@@ -752,15 +1008,19 @@ BUILTIN_THEMES: dict[str, ThemeSpec] = {
         warning="#ebcb8b",
         success="#a3be8c",
         info="#88c0d0",
-        gradient_enabled=True,
+        gradient_enabled=False,
         gradient_start="#88c0d0",
         gradient_end="#5e81ac",
         gradient_angle=135,
-        ambient_glow=True,
+        ambient_glow=False,
         surface_texture="none",
         background_effect="aurora_wave",
+        panel_style="flat",
+        toolbar_style="solid",
+        canvas_style="studio_matte",
         corner_radius=6,
         border_width=1,
+        icon_stroke=1.6,
         shadow_intensity=38,
     ),
     "dracula": ThemeSpec(
@@ -768,21 +1028,21 @@ BUILTIN_THEMES: dict[str, ThemeSpec] = {
         name="Dracula Studio",
         dark=True,
         description="Iconic twilight slate-violet energized with vivid purple, rose pink, and icy cyan.",
-        window="#1d1e29",
-        panel="#282a36",
-        panel_alt="#313444",
-        sidebar="#222430",
-        toolbar="#252734",
-        pasteboard="#161720",
-        field="#343746",
-        field_hover="#404457",
-        button="#36394a",
-        button_hover="#44475a",
+        window="#1c1d28",
+        panel="#272935",
+        panel_alt="#303343",
+        sidebar="#21232f",
+        toolbar="#242633",
+        pasteboard="#15161f",
+        field="#333645",
+        field_hover="#3f4356",
+        button="#353849",
+        button_hover="#434659",
         selection="#483b66",
         highlight="#372f4f",
-        border="#3e4154",
-        border_strong="#565b75",
-        divider="#333647",
+        border="#3d4053",
+        border_strong="#555a74",
+        divider="#323546",
         text="#f8f8f2",
         text_dim="#babcd4",
         text_faint="#7a7f9e",
@@ -801,33 +1061,37 @@ BUILTIN_THEMES: dict[str, ThemeSpec] = {
         ambient_glow=True,
         surface_texture="dots",
         background_effect="ambient_mesh",
+        panel_style="elevated",
+        toolbar_style="solid",
+        canvas_style="micro_dots",
         corner_radius=8,
         border_width=1,
-        shadow_intensity=55,
+        icon_stroke=1.65,
+        shadow_intensity=52,
     ),
     "light_studio": ThemeSpec(
         key="light_studio",
         name="Light Studio",
         dark=False,
-        description="Crisp daylight atelier with warm alabaster surfaces, refined shadows, and indigo focus.",
-        window="#ecedf2",
+        description="Crisp daylight studio with pure white inspectors, cool slate pasteboard, and indigo focus.",
+        window="#eaecf2",
         panel="#ffffff",
-        panel_alt="#f4f5f8",
-        sidebar="#f7f8fb",
-        toolbar="#fafbfd",
-        pasteboard="#dfe2ea",
+        panel_alt="#f3f5f9",
+        sidebar="#f6f7fb",
+        toolbar="#f9fafd",
+        pasteboard="#dde1ea",
         field="#ffffff",
-        field_hover="#f2f4f9",
-        button="#f3f4f8",
-        button_hover="#e7e9f2",
+        field_hover="#f1f3f9",
+        button="#f2f4f8",
+        button_hover="#e6e9f2",
         selection="#dfe6ff",
         highlight="#eef2ff",
-        border="#d8dce6",
-        border_strong="#bcc3d4",
-        divider="#e3e6ef",
-        text="#181b24",
-        text_dim="#555c6e",
-        text_faint="#8a92a6",
+        border="#d6dbe6",
+        border_strong="#bac2d4",
+        divider="#e2e5ef",
+        text="#171a24",
+        text_dim="#545b6e",
+        text_faint="#8890a5",
         accent="#4f46e5",
         accent_secondary="#0ea5e9",
         accent_hover="#4338ca",
@@ -836,37 +1100,41 @@ BUILTIN_THEMES: dict[str, ThemeSpec] = {
         warning="#d97706",
         success="#16a34a",
         info="#0284c7",
-        gradient_enabled=True,
+        gradient_enabled=False,
         gradient_start="#4f46e5",
         gradient_end="#0ea5e9",
         gradient_angle=135,
         ambient_glow=False,
         surface_texture="dots",
         background_effect="dot_field",
-        corner_radius=8,
+        panel_style="elevated",
+        toolbar_style="solid",
+        canvas_style="micro_dots",
+        corner_radius=7,
         border_width=1,
-        shadow_intensity=25,
+        icon_stroke=1.6,
+        shadow_intensity=24,
     ),
     "amoled": ThemeSpec(
         key="amoled",
         name="AMOLED",
         dark=True,
-        description="True pitch-black OLED canvas with hairline dividers and crisp electric blue highlights.",
+        description="True pitch-black OLED canvas with hairline precision dividers and electric blue focus.",
         window="#000000",
-        panel="#08090c",
-        panel_alt="#101217",
+        panel="#07080b",
+        panel_alt="#0f1116",
         sidebar="#040507",
         toolbar="#06070a",
         pasteboard="#000000",
-        field="#12141a",
-        field_hover="#1c1f29",
-        button="#13161d",
-        button_hover="#1e222e",
+        field="#111319",
+        field_hover="#1b1e28",
+        button="#12151c",
+        button_hover="#1d212d",
         selection="#152b4f",
         highlight="#0e1e38",
-        border="#1c1f28",
-        border_strong="#2f3545",
-        divider="#161820",
+        border="#1b1e27",
+        border_strong="#2e3444",
+        divider="#15171f",
         text="#f2f4f8",
         text_dim="#9ca3b3",
         text_faint="#5d6373",
@@ -885,21 +1153,25 @@ BUILTIN_THEMES: dict[str, ThemeSpec] = {
         ambient_glow=False,
         surface_texture="none",
         background_effect="none",
-        corner_radius=6,
+        panel_style="bordered",
+        toolbar_style="minimal",
+        canvas_style="clean",
+        corner_radius=5,
         border_width=1,
+        icon_stroke=1.55,
         shadow_intensity=0,
     ),
     "graphite": ThemeSpec(
         key="graphite",
         name="Graphite Studio",
         dark=True,
-        description="Color-neutral studio gray crafted for accurate color grading and photography work.",
+        description="Color-neutral calibrated studio gray crafted for accurate photography & color grading.",
         window="#18191c",
         panel="#202226",
         panel_alt="#27292e",
         sidebar="#1c1e22",
         toolbar="#1e2024",
-        pasteboard="#131417",
+        pasteboard="#121316",
         field="#2b2d33",
         field_hover="#353840",
         button="#2d3036",
@@ -927,9 +1199,13 @@ BUILTIN_THEMES: dict[str, ThemeSpec] = {
         ambient_glow=False,
         surface_texture="none",
         background_effect="none",
-        corner_radius=6,
+        panel_style="flat",
+        toolbar_style="solid",
+        canvas_style="studio_matte",
+        corner_radius=5,
         border_width=1,
-        shadow_intensity=40,
+        icon_stroke=1.6,
+        shadow_intensity=38,
     ),
     "high_contrast": ThemeSpec(
         key="high_contrast",
@@ -948,19 +1224,19 @@ BUILTIN_THEMES: dict[str, ThemeSpec] = {
         button_hover="#2d2d3d",
         selection="#004c7a",
         highlight="#003657",
-        border="#4f5469",
-        border_strong="#8a92b2",
-        divider="#3d4254",
+        border="#525870",
+        border_strong="#8e97b8",
+        divider="#404558",
         text="#ffffff",
-        text_dim="#dcdff0",
-        text_faint="#a3a8bf",
-        accent="#56b4e9",  # Okabe-Ito sky blue
-        accent_secondary="#e69f00",  # Okabe-Ito orange
+        text_dim="#e0e3f4",
+        text_faint="#a6acc4",
+        accent="#56b4e9",
+        accent_secondary="#e69f00",
         accent_hover="#7cc7f2",
         accent_text="#000000",
-        danger="#d55e00",  # Okabe-Ito vermillion
-        warning="#f0e442",  # Okabe-Ito yellow
-        success="#009e73",  # Okabe-Ito bluish green
+        danger="#d55e00",
+        warning="#f0e442",
+        success="#009e73",
         info="#56b4e9",
         gradient_enabled=False,
         gradient_start="#56b4e9",
@@ -969,13 +1245,16 @@ BUILTIN_THEMES: dict[str, ThemeSpec] = {
         ambient_glow=False,
         surface_texture="none",
         background_effect="none",
-        corner_radius=6,
+        panel_style="bordered",
+        toolbar_style="solid",
+        canvas_style="clean",
+        corner_radius=5,
         border_width=2,
+        icon_stroke=1.95,
         shadow_intensity=0,
     ),
 }
 
-# Aliases for backward compatibility with v2.0 settings/tests
 THEME_ALIASES: dict[str, str] = {
     "daylight": "light_studio",
     "midnight": "midnight_studio",
@@ -983,9 +1262,7 @@ THEME_ALIASES: dict[str, str] = {
 
 DEFAULT_THEME = "midnight_studio"
 
-# Mutable registry populated with built-ins + loaded custom themes
 THEMES: dict[str, ThemeSpec] = dict(BUILTIN_THEMES)
-
 _current: ThemeSpec = BUILTIN_THEMES[DEFAULT_THEME]
 
 
@@ -993,7 +1270,6 @@ _current: ThemeSpec = BUILTIN_THEMES[DEFAULT_THEME]
 # System Theme Detection & Harmonious Random Theme Generator
 # ======================================================================
 def detect_system_dark() -> bool:
-    """Detect whether the OS prefers dark mode (Windows Registry, Qt6 colorScheme, fallback True)."""
     app = QApplication.instance()
     if app is not None:
         try:
@@ -1019,7 +1295,7 @@ def detect_system_dark() -> bool:
     return True
 
 
-def resolve_theme_key(key: str, *, system_dark_key: str = "midnight_studio", system_light_key: str = "light_studio") -> str:
+def resolve_theme_key(key: str, *, system_dark_key: str = "midnight_studio", system_light_key: str = "alabaster_atelier") -> str:
     if key == "system":
         return system_dark_key if detect_system_dark() else system_light_key
     mapped = THEME_ALIASES.get(key, key)
@@ -1029,10 +1305,7 @@ def resolve_theme_key(key: str, *, system_dark_key: str = "midnight_studio", sys
 
 
 def generate_random_theme(mode: str = "any", seed: int | None = None) -> ThemeSpec:
-    """Generate a harmonious, contrast-verified creative theme using color theory.
-
-    ``mode`` may be ``"any"``, ``"dark"``, ``"light"``, ``"vibrant"``, or ``"muted"``.
-    """
+    """Generate a harmonious, contrast-verified creative theme using color theory."""
     rng = random.Random(seed)
     dark = mode == "dark" or (mode != "light" and rng.random() < 0.78)
     base_hue = rng.uniform(0, 360)
@@ -1040,37 +1313,37 @@ def generate_random_theme(mode: str = "any", seed: int | None = None) -> ThemeSp
     accent_hue = (base_hue + rng.choice([0, 20, 160, 200])) % 360
     sec_hue = (accent_hue + harmony_offset) % 360
 
-    sat_accent = rng.uniform(62, 86) if mode != "muted" else rng.uniform(35, 55)
+    sat_accent = rng.uniform(58, 84) if mode != "muted" else rng.uniform(32, 52)
     if mode == "vibrant":
         sat_accent = rng.uniform(76, 94)
 
     if dark:
-        bg_sat = rng.uniform(10, 30)
-        window = hsv_to_hex(base_hue, bg_sat, rng.uniform(7.5, 11.5))
-        panel = hsv_to_hex(base_hue, bg_sat * 0.95, rng.uniform(11.5, 16.0))
+        bg_sat = rng.uniform(8, 24)
+        window = hsv_to_hex(base_hue, bg_sat, rng.uniform(7.0, 10.5))
+        panel = hsv_to_hex(base_hue, bg_sat * 0.9, rng.uniform(10.5, 14.5))
         panel_alt = lighten(panel, 0.06)
         sidebar = mix_colors(window, panel, 0.45)
         toolbar = mix_colors(window, panel, 0.65)
-        pasteboard = darken(window, 0.25)
-        field = lighten(panel, 0.10)
-        field_hover = lighten(panel, 0.16)
-        button = lighten(panel, 0.11)
-        button_hover = lighten(panel, 0.18)
-        border = lighten(panel, 0.15)
-        border_strong = lighten(panel, 0.28)
-        divider = lighten(panel, 0.10)
-        text = hsv_to_hex(base_hue, 6, 95)
-        text_dim = hsv_to_hex(base_hue, 12, 72)
-        text_faint = hsv_to_hex(base_hue, 12, 48)
-        accent = hsv_to_hex(accent_hue, sat_accent, rng.uniform(78, 96))
+        pasteboard = darken(window, 0.28)
+        field = lighten(panel, 0.09)
+        field_hover = lighten(panel, 0.15)
+        button = lighten(panel, 0.10)
+        button_hover = lighten(panel, 0.17)
+        border = lighten(panel, 0.14)
+        border_strong = lighten(panel, 0.26)
+        divider = lighten(panel, 0.09)
+        text = hsv_to_hex(base_hue, 5, 95)
+        text_dim = hsv_to_hex(base_hue, 10, 70)
+        text_faint = hsv_to_hex(base_hue, 10, 47)
+        accent = hsv_to_hex(accent_hue, sat_accent, rng.uniform(78, 95))
         accent_secondary = hsv_to_hex(sec_hue, sat_accent * 0.9, rng.uniform(76, 94))
         accent_hover = lighten(accent, 0.14)
-        selection = mix_colors(panel, accent, 0.34)
-        highlight = mix_colors(panel, accent, 0.20)
+        selection = mix_colors(panel, accent, 0.30)
+        highlight = mix_colors(panel, accent, 0.18)
     else:
-        bg_sat = rng.uniform(5, 16)
+        bg_sat = rng.uniform(4, 14)
         window = hsv_to_hex(base_hue, bg_sat, rng.uniform(91, 95))
-        panel = hsv_to_hex(base_hue, bg_sat * 0.4, rng.uniform(97, 100))
+        panel = hsv_to_hex(base_hue, bg_sat * 0.35, rng.uniform(97, 100))
         panel_alt = darken(panel, 0.04)
         sidebar = mix_colors(window, panel, 0.5)
         toolbar = mix_colors(window, panel, 0.7)
@@ -1082,14 +1355,14 @@ def generate_random_theme(mode: str = "any", seed: int | None = None) -> ThemeSp
         border = darken(window, 0.11)
         border_strong = darken(window, 0.22)
         divider = darken(window, 0.07)
-        text = hsv_to_hex(base_hue, 18, 15)
-        text_dim = hsv_to_hex(base_hue, 12, 38)
-        text_faint = hsv_to_hex(base_hue, 10, 58)
-        accent = hsv_to_hex(accent_hue, sat_accent, rng.uniform(58, 76))
-        accent_secondary = hsv_to_hex(sec_hue, sat_accent * 0.85, rng.uniform(55, 74))
+        text = hsv_to_hex(base_hue, 16, 14)
+        text_dim = hsv_to_hex(base_hue, 10, 38)
+        text_faint = hsv_to_hex(base_hue, 8, 56)
+        accent = hsv_to_hex(accent_hue, sat_accent, rng.uniform(56, 74))
+        accent_secondary = hsv_to_hex(sec_hue, sat_accent * 0.85, rng.uniform(54, 72))
         accent_hover = darken(accent, 0.12)
-        selection = mix_colors(panel, accent, 0.18)
-        highlight = mix_colors(panel, accent, 0.10)
+        selection = mix_colors(panel, accent, 0.16)
+        highlight = mix_colors(panel, accent, 0.09)
 
     adjectives = ("Velvet", "Solar", "Nebula", "Prism", "Quartz", "Aether", "Ember", "Solstice", "Horizon", "Lumen")
     nouns = ("Studio", "Atelier", "Canvas", "Spark", "Pulse", "Mist", "Drift", "Nocturne", "Craft", "Forge")
@@ -1100,7 +1373,7 @@ def generate_random_theme(mode: str = "any", seed: int | None = None) -> ThemeSp
         key=key,
         name=name,
         dark=dark,
-        description="Generated with harmonious color theory & contrast verification.",
+        description="Generated with harmonious color theory & WCAG contrast verification.",
         author="Theme Generator",
         builtin=False,
         window=window,
@@ -1129,16 +1402,20 @@ def generate_random_theme(mode: str = "any", seed: int | None = None) -> ThemeSp
         warning="#f59e0b" if dark else "#d97706",
         success="#22c55e" if dark else "#16a34a",
         info=accent_secondary,
-        gradient_enabled=rng.random() < 0.8,
+        gradient_enabled=rng.random() < 0.45,
         gradient_start=accent,
         gradient_end=accent_secondary,
         gradient_angle=rng.choice([120, 135, 145, 160]),
         ambient_glow=dark,
         surface_texture=rng.choice(["none", "dots", "grid", "grain"]),
         background_effect=rng.choice(["ambient_mesh", "aurora_wave", "dot_field", "constellation"]),
-        corner_radius=rng.choice([4, 6, 8, 10, 12]),
+        panel_style=rng.choice(["flat", "elevated", "bordered"]),
+        toolbar_style=rng.choice(["solid", "floating", "minimal"]),
+        canvas_style=rng.choice(["studio_matte", "micro_dots", "blueprint", "vignette"]),
+        corner_radius=rng.choice([4, 6, 7, 9, 11]),
         border_width=1,
-        shadow_intensity=45 if dark else 24,
+        icon_stroke=rng.choice([1.5, 1.65, 1.8]),
+        shadow_intensity=48 if dark else 24,
     )
 
 
@@ -1146,12 +1423,10 @@ def generate_random_theme(mode: str = "any", seed: int | None = None) -> ThemeSp
 # Global Active Theme Accessors & ThemeManager Singleton
 # ======================================================================
 def current() -> ThemeSpec:
-    """Return the active ThemeSpec (widgets doing custom painting read tokens from here)."""
     return _current
 
 
 def set_current(key: str | ThemeSpec, accent: str | None = None) -> ThemeSpec:
-    """Set the active theme by key (supports aliases & 'system') or directly via ThemeSpec."""
     global _current
     if isinstance(key, ThemeSpec):
         spec = key
@@ -1173,8 +1448,8 @@ def set_current(key: str | ThemeSpec, accent: str | None = None) -> ThemeSpec:
 class ThemeManager(QObject):
     """Centralized theme registry, custom theme storage & live broadcast manager."""
 
-    themeChanged = pyqtSignal(object)  # emits ThemeSpec
-    themesChanged = pyqtSignal()  # emitted when custom themes are added/removed/renamed
+    themeChanged = pyqtSignal(object)
+    themesChanged = pyqtSignal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -1197,7 +1472,6 @@ class ThemeManager(QObject):
                         spec = replace(spec, key=f"custom_{spec.key}")
                     self._custom_themes[spec.key] = spec
                 except Exception:
-                    # Gracefully ignore malformed theme files
                     continue
         self._sync_registry()
 
@@ -1212,7 +1486,7 @@ class ThemeManager(QObject):
     def custom_themes(self) -> list[ThemeSpec]:
         return list(self._custom_themes.values())
 
-    def get(self, key: str, *, system_dark: str = "midnight_studio", system_light: str = "light_studio") -> ThemeSpec:
+    def get(self, key: str, *, system_dark: str = "midnight_studio", system_light: str = "alabaster_atelier") -> ThemeSpec:
         resolved = resolve_theme_key(key, system_dark_key=system_dark, system_light_key=system_light)
         return THEMES.get(resolved, BUILTIN_THEMES[DEFAULT_THEME])
 
@@ -1223,7 +1497,6 @@ class ThemeManager(QObject):
         return spec
 
     def save_custom_theme(self, spec: ThemeSpec) -> ThemeSpec:
-        """Persist a user theme to disk and register it immediately."""
         key = _slugify(spec.key or spec.name)
         if key in BUILTIN_THEMES:
             key = f"custom_{key}"
@@ -1288,7 +1561,7 @@ def manager() -> ThemeManager:
 
 
 # ======================================================================
-# Token-Driven PyQt6 Stylesheet Builder
+# Token-Driven PyQt6 Stylesheet Compiler V2
 # ======================================================================
 def _gradient_css(start: str, end: str, angle_deg: int) -> str:
     rad = math.radians(angle_deg)
@@ -1301,7 +1574,6 @@ def _gradient_css(start: str, end: str, angle_deg: int) -> str:
 
 
 def build_qpalette(p: ThemeSpec):
-    """Build a matching QPalette so Qt native viewports, scroll areas, and dialogs never flash white."""
     from PyQt6.QtGui import QColor, QPalette
 
     qp = QPalette()
@@ -1331,61 +1603,81 @@ def build_stylesheet(
     *,
     high_contrast_focus: bool = False,
 ) -> str:
-    """Compile a cohesive, token-driven PyQt6 stylesheet from ``ThemeSpec``."""
+    """Compile the V2 token-driven PyQt6 stylesheet from ``ThemeSpec``."""
+    from . import icons as _icons
+
+    assets = _icons.ensure_qss_control_assets(p.accent_text, p.text_dim)
+
     fpx = font_px if font_px is not None else p.font_size
     fweight = p.font_weight
     ffamily = f'"{p.font_family}", {DEFAULT_FONT_STACK}' if p.font_family else DEFAULT_FONT_STACK
+    hfamily = f'"{p.heading_font}", {DEFAULT_HEADING_STACK}' if p.heading_font else (ffamily if p.font_family else DEFAULT_HEADING_STACK)
+    mfamily = f'"{p.mono_font}", {MONO_FONT_STACK}' if p.mono_font else MONO_FONT_STACK
 
-    # Density scaling
-    d_scale = {"compact": 0.78, "comfortable": 1.0, "spacious": 1.24}.get(p.density, 1.0)
+    d_scale = {"compact": 0.80, "comfortable": 1.0, "spacious": 1.22}.get(p.density, 1.0)
     r = max(0, p.corner_radius)
-    r_sm = max(0, min(r, max(2, r - 3)))
+    r_sm = max(0, min(r, max(2, r - 2)))
     r_lg = r + 3
     bw = max(0, p.border_width)
     focus_bw = max(2, bw + 1) if high_contrast_focus else max(1, bw)
 
-    btn_h = max(20, int(round((p.button_height - 10) * d_scale)))
-    pad_v = max(2, int(round(5 * d_scale)))
-    pad_h = max(6, int(round(12 * d_scale)))
+    btn_h = max(20, int(round((p.button_height - 9) * d_scale)))
+    pad_v = max(2, int(round(4 * d_scale)))
+    pad_h = max(7, int(round(11 * d_scale)))
     input_pv = max(2, int(round(4 * d_scale)))
-    input_ph = max(5, int(round(8 * d_scale)))
-    tab_pv = max(4, int(round(7 * d_scale)))
-    tab_ph = max(8, int(round(14 * d_scale)))
+    input_ph = max(6, int(round(8 * d_scale)))
 
-    primary_bg = (
-        _gradient_css(p.gradient_start, p.gradient_end, p.gradient_angle)
-        if p.gradient_enabled
-        else p.accent
-    )
-    primary_hover_bg = (
-        _gradient_css(lighten(p.gradient_start, 0.10), lighten(p.gradient_end, 0.10), p.gradient_angle)
-        if p.gradient_enabled
-        else p.accent_hover
-    )
-    progress_chunk = (
-        _gradient_css(p.gradient_start, p.gradient_end, 90)
-        if p.gradient_enabled
-        else p.accent
-    )
-    slider_fill = (
-        _gradient_css(p.accent, p.accent_secondary, 90)
-        if p.gradient_enabled
-        else p.accent
-    )
-    ws_bar_bg = (
-        f"qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {p.window}, stop:0.5 {mix_colors(p.window, p.accent, 0.08)}, stop:1 {p.window})"
+    # Tactile primary action: clean solid accent (with subtle top highlight) unless theme explicitly uses gradients
+    if p.gradient_enabled:
+        primary_bg = _gradient_css(p.gradient_start, p.gradient_end, p.gradient_angle)
+        primary_hover_bg = _gradient_css(lighten(p.gradient_start, 0.08), lighten(p.gradient_end, 0.08), p.gradient_angle)
+        progress_chunk = _gradient_css(p.gradient_start, p.gradient_end, 90)
+        slider_fill = _gradient_css(p.accent, p.accent_secondary, 90)
+    else:
+        primary_bg = (
+            f"qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {lighten(p.accent, 0.08)}, stop:1 {p.accent})"
+            if p.dark
+            else p.accent
+        )
+        primary_hover_bg = p.accent_hover
+        progress_chunk = p.accent
+        slider_fill = p.accent
+
+    # Panel style variations make themes genuinely feel structurally distinct
+    if p.panel_style == "bordered":
+        inspector_border = f"1px solid {p.border_strong}"
+        card_bg = p.panel_alt
+        card_border = f"1px solid {p.border_strong}"
+    elif p.panel_style == "elevated":
+        inspector_border = f"1px solid {p.divider}"
+        card_bg = lighten(p.panel, 0.03) if p.dark else "#ffffff"
+        card_border = f"1px solid {p.border}"
+    elif p.panel_style == "glass":
+        inspector_border = f"1px solid {rgba_css(p.border_strong, 0.72)}"
+        card_bg = rgba_css(p.panel_alt, 0.82)
+        card_border = f"1px solid {rgba_css(p.border_strong, 0.65)}"
+    else:  # flat
+        inspector_border = f"1px solid {p.divider}"
+        card_bg = p.panel_alt
+        card_border = f"1px solid {p.divider}"
+
+    topbar_bg = (
+        f"qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {p.window}, stop:0.45 {mix_colors(p.window, p.accent, 0.05)}, stop:1 {p.window})"
         if p.ambient_glow
         else p.window
     )
-    dock_title_bg = mix_colors(p.panel, p.panel_alt, 0.7)
-    subtle_accent_bg = rgba_css(p.accent, 0.15 if p.dark else 0.12)
-    subtle_accent_hover = rgba_css(p.accent, 0.24 if p.dark else 0.18)
-    danger_soft = rgba_css(p.danger, 0.14)
-    danger_hover = rgba_css(p.danger, 0.25)
-    success_soft = rgba_css(p.success, 0.14)
-    warning_soft = rgba_css(p.warning, 0.16)
+    rail_bg = p.sidebar
+    hud_bg = rgba_css(p.panel_alt, 0.94 if p.dark else 0.96)
+    subtle_accent_bg = rgba_css(p.accent, 0.14 if p.dark else 0.11)
+    subtle_accent_hover = rgba_css(p.accent, 0.22 if p.dark else 0.16)
+    subtle_text_hover = rgba_css(p.text, 0.06 if p.dark else 0.05)
+    danger_soft = rgba_css(p.danger, 0.12)
+    danger_hover = rgba_css(p.danger, 0.22)
+    success_soft = rgba_css(p.success, 0.13)
+    warning_soft = rgba_css(p.warning, 0.14)
     focus_ring = p.accent_secondary if high_contrast_focus else p.accent
     handle_border = p.accent if p.dark else p.border_strong
+    seg_track_bg = darken(p.panel, 0.16) if p.dark else darken(p.panel_alt, 0.04)
 
     return f"""
 /* ==================== Global Typography & Surfaces ==================== */
@@ -1432,39 +1724,42 @@ QStackedWidget {{
 QToolTip {{
     background: {p.panel_alt};
     color: {p.text};
-    border: {max(1, bw)}px solid {p.border_strong};
-    padding: 6px 10px;
+    border: 1px solid {p.border_strong};
+    padding: 5px 9px;
     border-radius: {r_sm}px;
+    font-size: {max(10, fpx - 1)}px;
 }}
 
-/* ==================== Menus ==================== */
+/* ==================== Sleek Menu Bar & Context Menus ==================== */
 QMenuBar {{
     background: {p.window};
     border-bottom: 1px solid {p.divider};
-    padding: 2px 6px;
-    spacing: 2px;
+    padding: 1px 6px;
+    spacing: 1px;
+    font-size: {max(10, fpx - 1)}px;
 }}
 QMenuBar::item {{
-    padding: 5px 10px;
+    padding: 4px 8px;
     background: transparent;
     border-radius: {r_sm}px;
     color: {p.text_dim};
 }}
 QMenuBar::item:selected, QMenuBar::item:pressed {{
-    background: {p.field_hover};
+    background: {subtle_text_hover};
     color: {p.text};
 }}
 
 QMenu {{
     background: {p.panel};
-    border: {max(1, bw)}px solid {p.border_strong};
+    border: 1px solid {p.border_strong};
     border-radius: {r}px;
     padding: 5px;
 }}
 QMenu::item {{
-    padding: 6px 28px 6px 24px;
+    padding: 6px 26px 6px 24px;
     border-radius: {r_sm}px;
     margin: 1px 0;
+    color: {p.text};
 }}
 QMenu::item:selected {{
     background: {p.accent};
@@ -1479,7 +1774,7 @@ QMenu::separator {{
     margin: 5px 8px;
 }}
 QMenu::icon {{
-    padding-left: 8px;
+    padding-left: 7px;
 }}
 QMenu::indicator {{
     width: 14px;
@@ -1487,30 +1782,175 @@ QMenu::indicator {{
     margin-left: 6px;
 }}
 
-/* ==================== Top Header & Workspace Bar ==================== */
-QWidget#WorkspaceBar {{
-    background: {ws_bar_bg};
+/* ==================== Unified Top Application Bar ==================== */
+QWidget#WorkspaceBar, QWidget#StudioTopBar {{
+    background: {topbar_bg};
     border-bottom: 1px solid {p.divider};
 }}
 
 QLabel#BrandTitle {{
+    font-family: {hfamily};
     font-size: {fpx + 2}px;
     font-weight: 700;
     color: {p.text};
-    letter-spacing: 0.3px;
+    letter-spacing: -0.2px;
 }}
-QLabel#BrandVersion {{
+QLabel#BrandSubtitle {{
     font-size: {max(9, fpx - 2)}px;
     font-weight: 600;
-    color: {p.accent};
-    background: {subtle_accent_bg};
-    border: 1px solid {rgba_css(p.accent, 0.32)};
+    color: {p.text_faint};
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+}}
+QLabel#BrandVersion {{
+    font-size: {max(9, fpx - 3)}px;
+    font-weight: 600;
+    color: {p.text_dim};
+    background: {p.panel_alt};
+    border: 1px solid {p.border};
     border-radius: {max(3, r_sm)}px;
-    padding: 1px 6px;
+    padding: 1px 5px;
 }}
 
+/* Command Search Pill in Top Bar */
+QPushButton#CommandSearchBtn {{
+    background: {p.field};
+    border: 1px solid {p.border};
+    border-radius: {max(6, r)}px;
+    color: {p.text_faint};
+    padding: 4px 10px;
+    min-height: 20px;
+    text-align: left;
+    font-weight: 400;
+}}
+QPushButton#CommandSearchBtn:hover {{
+    background: {p.field_hover};
+    border-color: {p.border_strong};
+    color: {p.text_dim};
+}}
+
+/* ==================== Vertical Left Workflow Rail ==================== */
+QWidget#WorkflowRail {{
+    background: {rail_bg};
+    border-right: 1px solid {p.divider};
+}}
+QToolButton#RailButton {{
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: {r}px;
+    padding: 5px 2px;
+    color: {p.text_faint};
+    font-size: {max(9, fpx - 3)}px;
+    font-weight: 600;
+}}
+QToolButton#RailButton:hover {{
+    background: {subtle_text_hover};
+    color: {p.text};
+}}
+QToolButton#RailButton:checked {{
+    background: {subtle_accent_bg};
+    color: {p.text};
+    border-color: {rgba_css(p.accent, 0.25)};
+}}
+
+/* ==================== Document Tabs Integrated in Top Bar ==================== */
+QTabBar#DocTabs {{
+    background: transparent;
+}}
+QTabBar#DocTabs::tab {{
+    background: transparent;
+    color: {p.text_dim};
+    padding: 5px 10px;
+    min-width: 84px;
+    max-width: 190px;
+    margin: 2px 2px;
+    border: 1px solid transparent;
+    border-radius: {r_sm}px;
+    font-weight: 500;
+}}
+QTabBar#DocTabs::tab:hover {{
+    background: {subtle_text_hover};
+    color: {p.text};
+}}
+QTabBar#DocTabs::tab:selected {{
+    background: {p.panel_alt};
+    color: {p.text};
+    border: 1px solid {p.border};
+    font-weight: 600;
+}}
+
+/* ==================== Contextual Tool Options Strip ==================== */
+QWidget#ContextStrip, QToolBar#OptionsBar {{
+    background: {p.panel};
+    border-bottom: 1px solid {p.divider};
+    padding: 2px 10px;
+}}
+QLabel#ToolNameBadge {{
+    background: {subtle_accent_bg};
+    color: {p.accent if p.dark else p.text};
+    border: 1px solid {rgba_css(p.accent, 0.30)};
+    border-radius: {r_sm}px;
+    padding: 2px 8px;
+    font-weight: 600;
+    font-size: {max(10, fpx - 1)}px;
+}}
+
+/* ==================== Left Tool Rail & Grouped Flyouts ==================== */
+QWidget#ToolRailSurface, QToolBar#ToolsBar {{
+    background: {p.toolbar};
+    border-right: 1px solid {p.divider};
+}}
+QToolBar {{
+    background: {p.toolbar};
+    border: none;
+    spacing: 2px;
+    padding: 4px;
+}}
+QToolBar::separator {{
+    background: {p.divider};
+    width: 1px;
+    height: 1px;
+    margin: 5px 4px;
+}}
+QFrame#ToolFlyout {{
+    background: {p.panel};
+    border: 1px solid {p.border_strong};
+    border-radius: {r_lg}px;
+}}
+
+/* ==================== Unified Right Inspector Drawer ==================== */
+QWidget#InspectorPane {{
+    background: {p.panel};
+    border-left: {inspector_border};
+}}
+QWidget#InspectorHeader {{
+    background: {p.sidebar};
+    border-bottom: 1px solid {p.divider};
+}}
+QWidget#InspectorSubHeader {{
+    background: {p.sidebar};
+    border-top: 1px solid {p.divider};
+    border-bottom: 1px solid {p.divider};
+}}
+QToolButton#InspectorTab {{
+    padding: 6px 9px;
+    border-radius: {r_sm}px;
+    border: none;
+    color: {p.text_dim};
+    font-weight: 600;
+    font-size: {max(10, fpx - 1)}px;
+    background: transparent;
+}}
+QToolButton#InspectorTab:hover {{
+    color: {p.text};
+    background: {subtle_text_hover};
+}}
+QToolButton#InspectorTab:checked {{
+    color: {p.text};
+    background: transparent;
+}}
 QToolButton#WorkspaceTab {{
-    padding: {tab_pv}px {tab_ph}px;
+    padding: 5px 11px;
     border-radius: {r_sm}px;
     border: none;
     color: {p.text_dim};
@@ -1519,110 +1959,137 @@ QToolButton#WorkspaceTab {{
 }}
 QToolButton#WorkspaceTab:hover {{
     color: {p.text};
-    background: {rgba_css(p.text, 0.05)};
+    background: {subtle_text_hover};
 }}
 QToolButton#WorkspaceTab:checked {{
     color: {p.text};
     background: {subtle_accent_bg};
 }}
 
-/* ==================== Docks & Tabs ==================== */
+/* ==================== Floating Canvas HUD & Selection Bar ==================== */
+QFrame#FloatingHUD {{
+    background: {hud_bg};
+    border: 1px solid {p.border_strong};
+    border-radius: {max(10, r + 4)}px;
+}}
+QFrame#FloatingContextBar {{
+    background: {hud_bg};
+    border: 1px solid {p.border_strong};
+    border-radius: {max(8, r + 2)}px;
+}}
+
+/* ==================== Home Screen & Editorial Surfaces ==================== */
+QWidget#HomeSurface {{
+    background: {p.window};
+}}
+QFrame#HomeHero {{
+    background: {p.panel};
+    border: 1px solid {p.border};
+    border-radius: {r_lg + 2}px;
+}}
+QPushButton#PresetTile {{
+    background: {p.panel};
+    border: 1px solid {p.border};
+    border-radius: {r}px;
+    padding: 8px 10px;
+    text-align: left;
+    min-height: 44px;
+}}
+QPushButton#PresetTile:hover {{
+    background: {p.panel_alt};
+    border-color: {p.accent};
+}}
+QPushButton#WorkflowRowBtn {{
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: {r}px;
+    padding: 7px 10px;
+    text-align: left;
+    min-height: 36px;
+}}
+QPushButton#WorkflowRowBtn:hover {{
+    background: {p.panel_alt};
+    border-color: {p.border};
+}}
+QPushButton#RecentItemBtn {{
+    background: {p.panel};
+    border: 1px solid {p.divider};
+    border-radius: {r}px;
+    padding: 6px 10px;
+    text-align: left;
+}}
+QPushButton#RecentItemBtn:hover {{
+    background: {p.panel_alt};
+    border-color: {p.border_strong};
+}}
+
+/* ==================== Command Palette Modal ==================== */
+QFrame#CommandPaletteCard {{
+    background: {p.panel};
+    border: 1px solid {p.border_strong};
+    border-radius: {r_lg + 2}px;
+}}
+QLineEdit#CommandPaletteInput {{
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid {p.divider};
+    border-radius: 0px;
+    padding: 12px 14px;
+    font-size: {fpx + 2}px;
+    color: {p.text};
+}}
+
+/* ==================== Docks & TabWidgets ==================== */
 QDockWidget {{
     color: {p.text_dim};
     font-weight: 600;
 }}
 QDockWidget::title {{
-    background: {dock_title_bg};
-    padding: 7px 10px;
+    background: {p.sidebar};
+    padding: 6px 10px;
     border-bottom: 1px solid {p.divider};
     text-transform: uppercase;
     letter-spacing: 0.6px;
-    font-size: {max(9, fpx - 1)}px;
+    font-size: {max(9, fpx - 2)}px;
     color: {p.text_dim};
 }}
-QDockWidget::close-button, QDockWidget::float-button {{
-    border: none;
-    background: transparent;
-    border-radius: {r_sm}px;
-    padding: 2px;
-}}
-QDockWidget::close-button:hover, QDockWidget::float-button:hover {{
-    background: {p.field_hover};
-}}
-
 QMainWindow::separator {{
     background: {p.divider};
-    width: 2px;
-    height: 2px;
+    width: 1px;
+    height: 1px;
 }}
 QMainWindow::separator:hover {{
     background: {p.accent};
 }}
 
+QTabWidget::pane {{
+    border: none;
+    border-top: 1px solid {p.divider};
+    background: {p.panel};
+}}
 QTabBar {{
-    background: {p.sidebar};
+    background: transparent;
 }}
 QTabBar::tab {{
-    background: {p.sidebar};
+    background: transparent;
     color: {p.text_dim};
-    padding: {max(4, tab_pv - 1)}px {max(8, tab_ph - 4)}px;
+    padding: 7px 11px;
     border: none;
     border-bottom: 2px solid transparent;
     margin-right: 1px;
-    border-top-left-radius: {r_sm}px;
-    border-top-right-radius: {r_sm}px;
+    font-weight: 500;
 }}
 QTabBar::tab:hover {{
     color: {p.text};
-    background: {p.panel_alt};
+    background: {subtle_text_hover};
 }}
 QTabBar::tab:selected {{
-    background: {p.panel};
     color: {p.text};
     font-weight: 600;
     border-bottom: 2px solid {p.accent};
 }}
-QMainWindow > QTabBar::tab {{
-    padding: 5px 7px;
-    font-size: {max(10, fpx - 1)}px;
-}}
 
-QTabWidget::pane {{
-    border: {bw}px solid {p.border};
-    border-radius: {r}px;
-    background: {p.panel};
-}}
-
-QWidget#DocTabStrip {{
-    background: {p.sidebar};
-    border-bottom: 1px solid {p.divider};
-}}
-QTabBar#DocTabs {{
-    background: transparent;
-}}
-QTabBar#DocTabs::tab {{
-    background: transparent;
-    color: {p.text_dim};
-    padding: {tab_pv}px {tab_ph + 2}px;
-    min-width: 96px;
-    margin: 3px 2px 0 2px;
-    border: 1px solid transparent;
-    border-bottom: none;
-    border-top-left-radius: {r}px;
-    border-top-right-radius: {r}px;
-}}
-QTabBar#DocTabs::tab:hover {{
-    background: {rgba_css(p.panel_alt, 0.7)};
-    color: {p.text};
-}}
-QTabBar#DocTabs::tab:selected {{
-    background: {p.panel};
-    color: {p.text};
-    border: 1px solid {p.border};
-    border-bottom: 2px solid {p.accent};
-}}
-
-/* ==================== Buttons (7 Consistent Styles) ==================== */
+/* ==================== Buttons (Clear Visual Hierarchy) ==================== */
 QPushButton {{
     background: {p.button};
     color: {p.text};
@@ -1654,7 +2121,7 @@ QPushButton:disabled {{
     border-color: {p.divider};
 }}
 
-/* Primary CTA Button */
+/* Primary CTA — reserved intentionally for high-value actions */
 QPushButton#Primary {{
     background: {primary_bg};
     color: {p.accent_text};
@@ -1666,7 +2133,7 @@ QPushButton#Primary:hover {{
     border-color: {p.accent_hover};
 }}
 QPushButton#Primary:pressed {{
-    background: {darken(p.accent, 0.12)};
+    background: {darken(p.accent, 0.10)};
 }}
 QPushButton#Primary:disabled {{
     background: {p.field};
@@ -1674,26 +2141,26 @@ QPushButton#Primary:disabled {{
     border-color: {p.border};
 }}
 
-/* Tertiary / Ghost Button */
+/* Ghost / Tertiary Action */
 QPushButton#Tertiary, QPushButton#Flat, QToolButton#Flat {{
     background: transparent;
     border: 1px solid transparent;
     color: {p.text_dim};
 }}
 QPushButton#Tertiary:hover, QPushButton#Flat:hover, QToolButton#Flat:hover {{
-    background: {p.field_hover};
+    background: {subtle_text_hover};
     color: {p.text};
 }}
-QPushButton#Tertiary:checked, QPushButton#Flat:checked {{
+QPushButton#Tertiary:checked, QPushButton#Flat:checked, QToolButton#Flat:checked {{
     background: {subtle_accent_bg};
-    color: {p.accent};
+    color: {p.accent if p.dark else p.text};
 }}
 
-/* Destructive Button */
+/* Destructive Action */
 QPushButton#Danger {{
     background: {danger_soft};
     color: {p.danger};
-    border: 1px solid {rgba_css(p.danger, 0.38)};
+    border: 1px solid {rgba_css(p.danger, 0.32)};
     font-weight: 600;
 }}
 QPushButton#Danger:hover {{
@@ -1701,57 +2168,65 @@ QPushButton#Danger:hover {{
     border-color: {p.danger};
 }}
 
-/* Pill Toggle / Chip Button */
+/* Unified Segmented Control Track & Segments */
+QFrame#SegmentedTrack {{
+    background: {seg_track_bg};
+    border: 1px solid {p.divider};
+    border-radius: {r}px;
+    padding: 2px;
+}}
 QPushButton#PillToggle {{
-    border-radius: {max(10, btn_h // 2 + 4)}px;
-    padding: {max(2, pad_v - 1)}px {pad_h}px;
-    background: {p.panel_alt};
-    border: 1px solid {p.border};
+    border-radius: {max(3, r - 2)}px;
+    padding: {max(2, pad_v - 1)}px {max(6, pad_h - 2)}px;
+    min-height: {max(18, btn_h - 3)}px;
+    background: transparent;
+    border: 1px solid transparent;
     color: {p.text_dim};
+    font-weight: 500;
 }}
 QPushButton#PillToggle:hover {{
     color: {p.text};
-    border-color: {p.border_strong};
 }}
 QPushButton#PillToggle:checked {{
-    background: {subtle_accent_bg};
+    background: {p.panel_alt};
     color: {p.text};
-    border-color: {p.accent};
+    border-color: {p.border};
+    font-weight: 600;
 }}
 
-/* Theme Studio Swatch Card — fixed custom-painted height */
 QPushButton#ThemeCard {{
-    min-height: 70px;
-    max-height: 70px;
+    min-height: 72px;
+    max-height: 72px;
     padding: 0px;
     border: none;
     background: transparent;
 }}
 
-/* Theme Pill in Top Bar */
 QPushButton#ThemePill {{
-    background: {p.panel_alt};
+    background: transparent;
     border: 1px solid {p.border};
-    border-radius: {max(10, r + 4)}px;
-    padding: 4px 11px;
-    color: {p.text};
+    border-radius: {max(6, r)}px;
+    padding: 4px 9px;
+    min-height: 20px;
+    color: {p.text_dim};
     font-weight: 500;
 }}
 QPushButton#ThemePill:hover {{
-    background: {p.field_hover};
-    border-color: {p.accent};
+    background: {subtle_text_hover};
+    border-color: {p.border_strong};
+    color: {p.text};
 }}
 
-/* Tool Buttons & Toolbars */
+/* Tool Buttons */
 QToolButton {{
     background: transparent;
     border: 1px solid transparent;
     border-radius: {r_sm}px;
-    padding: 5px;
+    padding: 4px;
     color: {p.text_dim};
 }}
 QToolButton:hover {{
-    background: {p.field_hover};
+    background: {subtle_text_hover};
     color: {p.text};
 }}
 QToolButton:pressed {{
@@ -1759,7 +2234,7 @@ QToolButton:pressed {{
 }}
 QToolButton:checked {{
     background: {subtle_accent_bg};
-    border: 1px solid {rgba_css(p.accent, 0.65)};
+    border: 1px solid {rgba_css(p.accent, 0.55)};
     color: {p.text};
 }}
 QToolButton:disabled {{
@@ -1769,40 +2244,7 @@ QToolButton::menu-indicator {{
     image: none;
 }}
 
-QToolBar {{
-    background: {p.toolbar};
-    border: none;
-    spacing: 3px;
-    padding: 4px;
-}}
-QToolBar#ToolsBar {{
-    background: {p.toolbar};
-    border-right: 1px solid {p.divider};
-    padding: 6px 4px;
-    spacing: 3px;
-}}
-QToolBar#OptionsBar {{
-    background: {p.panel};
-    border-bottom: 1px solid {p.divider};
-    padding: 3px 10px;
-}}
-QToolBar::separator {{
-    background: {p.divider};
-    width: 1px;
-    height: 1px;
-    margin: 5px 4px;
-}}
-
-QLabel#ToolNameBadge {{
-    background: {subtle_accent_bg};
-    color: {p.text};
-    border: 1px solid {rgba_css(p.accent, 0.35)};
-    border-radius: {r_sm}px;
-    padding: 3px 10px;
-    font-weight: 600;
-}}
-
-/* ==================== Inputs, Sliders, Checkboxes & Switches ==================== */
+/* ==================== Inputs, Combos, Checkboxes (Real Vectors!) & Sliders ==================== */
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit, QTextEdit {{
     background: {p.field};
     color: {p.text};
@@ -1823,22 +2265,49 @@ QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QPlainTe
 QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled {{
     color: {p.text_faint};
     background: {p.panel};
+    border-color: {p.divider};
 }}
 
+QSpinBox, QDoubleSpinBox {{
+    font-family: {mfamily};
+    font-size: {max(10, fpx - 1)}px;
+}}
 QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
-    width: 15px;
+    width: 14px;
     border: none;
     background: transparent;
 }}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
+    image: url("{assets['chevron_up']}");
+    width: 9px;
+    height: 9px;
+}}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
+    image: url("{assets['chevron_down']}");
+    width: 9px;
+    height: 9px;
+}}
+
+QComboBox {{
+    padding-right: 24px;
+}}
 QComboBox::drop-down {{
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: 22px;
     border: none;
-    width: 20px;
+    background: transparent;
+}}
+QComboBox::down-arrow {{
+    image: url("{assets['chevron_down']}");
+    width: 12px;
+    height: 12px;
 }}
 QComboBox QAbstractItemView {{
     background: {p.panel};
     border: 1px solid {p.border_strong};
     border-radius: {r_sm}px;
-    padding: 3px;
+    padding: 4px;
     selection-background-color: {p.accent};
     selection-color: {p.accent_text};
     outline: 0;
@@ -1847,15 +2316,16 @@ QComboBox QAbstractItemView {{
 QCheckBox, QRadioButton {{
     spacing: 8px;
     background: transparent;
+    color: {p.text};
 }}
 QCheckBox::indicator, QRadioButton::indicator {{
-    width: 16px;
-    height: 16px;
+    width: 15px;
+    height: 15px;
     border: {max(1, bw)}px solid {p.border_strong};
     background: {p.field};
 }}
 QCheckBox::indicator {{
-    border-radius: {min(5, max(3, r_sm))}px;
+    border-radius: {min(4, max(2, r_sm))}px;
 }}
 QRadioButton::indicator {{
     border-radius: 8px;
@@ -1863,25 +2333,35 @@ QRadioButton::indicator {{
 QCheckBox::indicator:hover, QRadioButton::indicator:hover {{
     border-color: {p.accent};
 }}
-QCheckBox::indicator:checked, QRadioButton::indicator:checked {{
+QCheckBox::indicator:checked {{
     background: {p.accent};
     border-color: {p.accent};
+    image: url("{assets['check']}");
+}}
+QRadioButton::indicator:checked {{
+    background: {p.accent};
+    border-color: {p.accent};
+    image: url("{assets['radio']}");
+}}
+QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {{
+    background: {p.panel_alt};
+    border-color: {p.divider};
 }}
 
 QSlider::groove:horizontal {{
-    height: 4px;
+    height: 3px;
     background: {p.field_hover};
-    border-radius: 2px;
+    border-radius: 1px;
 }}
 QSlider::sub-page:horizontal {{
     background: {slider_fill};
-    border-radius: 2px;
+    border-radius: 1px;
 }}
 QSlider::handle:horizontal {{
     background: {p.text};
-    border: 1px solid {handle_border};
-    width: 12px;
-    height: 12px;
+    border: 1.5px solid {handle_border};
+    width: 11px;
+    height: 11px;
     margin: -5px 0;
     border-radius: 6px;
 }}
@@ -1898,12 +2378,12 @@ QSlider::sub-page:horizontal:disabled {{
 
 QProgressBar {{
     background: {p.field};
-    border: 1px solid {p.border};
+    border: 1px solid {p.divider};
     border-radius: {max(4, r_sm)}px;
     text-align: center;
     color: {p.text};
-    max-height: 14px;
-    font-size: {max(9, fpx - 2)}px;
+    max-height: 10px;
+    font-size: {max(9, fpx - 3)}px;
 }}
 QProgressBar::chunk {{
     background: {progress_chunk};
@@ -1912,15 +2392,19 @@ QProgressBar::chunk {{
 
 /* ==================== Lists, Trees & Tables ==================== */
 QListWidget, QListView, QTreeWidget, QTreeView, QTableWidget, QTableView {{
-    background: {p.panel};
-    border: {bw}px solid {p.border};
-    border-radius: {r_sm}px;
-    alternate-background-color: {p.panel_alt};
+    background: transparent;
+    border: none;
+    alternate-background-color: {rgba_css(p.panel_alt, 0.45)};
     outline: 0;
     padding: 2px;
 }}
+QListWidget#BorderedList, QTableWidget {{
+    background: {p.panel};
+    border: 1px solid {p.divider};
+    border-radius: {r_sm}px;
+}}
 QListWidget::item, QTreeWidget::item, QTreeView::item {{
-    padding: 5px 6px;
+    padding: 5px 7px;
     border-radius: {r_sm}px;
 }}
 QListWidget::item:selected, QTreeWidget::item:selected, QTreeView::item:selected, QTableView::item:selected {{
@@ -1928,55 +2412,42 @@ QListWidget::item:selected, QTreeWidget::item:selected, QTreeView::item:selected
     color: {p.text};
 }}
 QListWidget::item:hover, QTreeWidget::item:hover, QTreeView::item:hover {{
-    background: {p.panel_alt};
+    background: {subtle_text_hover};
 }}
 QHeaderView::section {{
-    background: {p.panel_alt};
+    background: {p.sidebar};
     color: {p.text_dim};
     border: none;
     border-right: 1px solid {p.divider};
     border-bottom: 1px solid {p.divider};
-    padding: 6px 8px;
+    padding: 6px 10px;
     font-weight: 600;
+    font-size: {max(10, fpx - 1)}px;
 }}
 
-QGroupBox {{
-    border: 1px solid {p.border};
-    border-radius: {r}px;
-    margin-top: 16px;
-    padding: 12px 10px 10px 10px;
-}}
-QGroupBox::title {{
-    subcontrol-origin: margin;
-    left: 10px;
-    padding: 0 6px;
-    color: {p.text_dim};
-    font-weight: 600;
-}}
-
-/* ==================== Modern Thin Scrollbars ==================== */
+/* ==================== Thin Scrollbars ==================== */
 QScrollBar:vertical {{
     background: transparent;
-    width: 9px;
+    width: 7px;
     margin: 2px 1px;
 }}
 QScrollBar::handle:vertical {{
-    background: {rgba_css(p.border_strong, 0.72)};
+    background: {rgba_css(p.border_strong, 0.55)};
     min-height: 28px;
-    border-radius: 4px;
+    border-radius: 3px;
 }}
 QScrollBar::handle:vertical:hover {{
     background: {p.accent};
 }}
 QScrollBar:horizontal {{
     background: transparent;
-    height: 9px;
+    height: 7px;
     margin: 1px 2px;
 }}
 QScrollBar::handle:horizontal {{
-    background: {rgba_css(p.border_strong, 0.72)};
+    background: {rgba_css(p.border_strong, 0.55)};
     min-width: 28px;
-    border-radius: 4px;
+    border-radius: 3px;
 }}
 QScrollBar::handle:horizontal:hover {{
     background: {p.accent};
@@ -1987,36 +2458,35 @@ QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::su
     background: transparent;
 }}
 
-/* ==================== Status Bar ==================== */
+/* ==================== Refined Status Bar ==================== */
 QStatusBar {{
     background: {p.window};
     border-top: 1px solid {p.divider};
     color: {p.text_dim};
-    padding: 2px 6px;
+    padding: 1px 8px;
+    font-size: {max(10, fpx - 1)}px;
 }}
 QStatusBar::item {{
     border: none;
 }}
 QStatusBar QLabel {{
     color: {p.text_dim};
-    padding: 2px 8px;
+    padding: 2px 6px;
+    font-size: {max(10, fpx - 1)}px;
 }}
 QLabel#StatusPill {{
-    background: {p.panel_alt};
-    border: 1px solid {p.border};
-    border-radius: {r_sm}px;
-    padding: 2px 8px;
+    background: transparent;
     color: {p.text_dim};
+    font-family: {mfamily};
     font-size: {max(10, fpx - 1)}px;
+    padding: 1px 6px;
 }}
 QLabel#StatusMono {{
-    background: {p.panel_alt};
-    border: 1px solid {p.border};
-    border-radius: {r_sm}px;
-    padding: 2px 8px;
+    background: transparent;
     color: {p.text_dim};
-    font-family: {MONO_FONT_STACK};
+    font-family: {mfamily};
     font-size: {max(10, fpx - 1)}px;
+    padding: 1px 6px;
 }}
 
 QSplitter::handle {{
@@ -2026,36 +2496,59 @@ QSplitter::handle:hover {{
     background: {p.accent};
 }}
 
-/* ==================== Typography & Design-System Helpers ==================== */
+/* ==================== Typography & Design-System Primitives ==================== */
+QLabel#HeroTitle {{
+    font-family: {hfamily};
+    font-size: {fpx + 13}px;
+    font-weight: 700;
+    color: {p.text};
+    letter-spacing: -0.4px;
+}}
 QLabel#AppTitle {{
+    font-family: {hfamily};
     font-size: {fpx + 8}px;
     font-weight: 700;
     color: {p.text};
 }}
 QLabel#PageTitle {{
+    font-family: {hfamily};
     font-size: {fpx + 5}px;
     font-weight: 700;
     color: {p.text};
+    letter-spacing: -0.2px;
 }}
 QLabel#SectionTitle {{
-    color: {p.text_dim};
-    font-size: {max(10, fpx - 1)}px;
+    color: {p.text_faint};
+    font-size: {max(9, fpx - 2)}px;
     font-weight: 700;
     text-transform: uppercase;
-    letter-spacing: 0.7px;
-    padding: 6px 0 3px 0;
+    letter-spacing: 0.9px;
+    padding: 4px 0 2px 0;
 }}
 QLabel#SubHeading {{
+    font-family: {hfamily};
     color: {p.text};
     font-size: {fpx + 1}px;
     font-weight: 600;
 }}
 QLabel#Hint {{
     color: {p.text_faint};
+    font-size: {max(10, fpx - 1)}px;
 }}
 QLabel#NumericValue {{
-    font-family: {MONO_FONT_STACK};
+    font-family: {mfamily};
     color: {p.text_dim};
+    font-size: {max(10, fpx - 1)}px;
+}}
+QLabel#KbdBadge {{
+    background: {p.panel_alt};
+    border: 1px solid {p.border};
+    border-radius: {max(3, r_sm - 1)}px;
+    padding: 1px 5px;
+    color: {p.text_dim};
+    font-family: {mfamily};
+    font-size: {max(9, fpx - 2)}px;
+    font-weight: 600;
 }}
 QLabel#Badge {{
     background: {p.panel_alt};
@@ -2063,34 +2556,37 @@ QLabel#Badge {{
     border-radius: {r_sm}px;
     padding: 2px 7px;
     color: {p.text_dim};
-    font-size: {max(9, fpx - 1)}px;
+    font-size: {max(9, fpx - 2)}px;
 }}
 QLabel#AccentBadge {{
     background: {subtle_accent_bg};
-    border: 1px solid {rgba_css(p.accent, 0.42)};
+    border: 1px solid {rgba_css(p.accent, 0.35)};
     border-radius: {r_sm}px;
-    padding: 2px 8px;
-    color: {p.accent};
+    padding: 2px 7px;
+    color: {p.accent if p.dark else p.text};
     font-weight: 600;
-    font-size: {max(9, fpx - 1)}px;
+    font-size: {max(9, fpx - 2)}px;
 }}
 QLabel#Warning {{
     color: {p.warning};
     background: {warning_soft};
     border-radius: {r_sm}px;
-    padding: 2px 6px;
+    padding: 2px 7px;
+    font-weight: 600;
 }}
 QLabel#Error {{
     color: {p.danger};
     background: {danger_soft};
     border-radius: {r_sm}px;
-    padding: 2px 6px;
+    padding: 2px 7px;
+    font-weight: 600;
 }}
 QLabel#Success {{
     color: {p.success};
     background: {success_soft};
     border-radius: {r_sm}px;
-    padding: 2px 6px;
+    padding: 2px 7px;
+    font-weight: 600;
 }}
 
 QFrame#Separator {{
@@ -2098,36 +2594,38 @@ QFrame#Separator {{
     max-height: 1px;
     min-height: 1px;
 }}
+QFrame#VDivider {{
+    background: {p.divider};
+    max-width: 1px;
+    min-width: 1px;
+}}
 QFrame#SurfaceSubtle {{
-    background: {p.panel_alt};
-    border: 1px solid {p.border};
+    background: {card_bg};
+    border: {card_border};
     border-radius: {r}px;
 }}
 QFrame#Card {{
-    background: {p.panel_alt};
-    border: 1px solid {p.border};
+    background: {card_bg};
+    border: {card_border};
     border-radius: {r_lg}px;
 }}
-QFrame#Card:hover {{
-    border-color: {p.border_strong};
-}}
 
-/* Collapsible Section Headers */
+/* Open Editorial Collapsible Section Headers (NO heavy tinted bars) */
 QToolButton#SectionHeader {{
     border: none;
     border-top: 1px solid {p.divider};
     border-radius: 0;
-    background: {mix_colors(p.panel, p.panel_alt, 0.55)};
+    background: transparent;
     color: {p.text_dim};
-    font-size: {max(10, fpx - 1)}px;
+    font-size: {max(9, fpx - 2)}px;
     font-weight: 700;
-    letter-spacing: 0.6px;
-    padding: 7px 10px;
+    letter-spacing: 0.9px;
+    padding: 9px 12px 6px 10px;
     text-align: left;
 }}
 QToolButton#SectionHeader:hover {{
     color: {p.text};
-    background: {p.panel_alt};
+    background: {subtle_text_hover};
 }}
 
 /* Preferences & Theme Studio Navigation Rail */
@@ -2138,21 +2636,21 @@ QListWidget#NavRail {{
     padding: 8px 6px;
 }}
 QListWidget#NavRail::item {{
-    padding: 9px 12px;
-    margin: 2px 0;
-    border-radius: {r}px;
+    padding: 8px 11px;
+    margin: 1px 0;
+    border-radius: {r_sm}px;
     color: {p.text_dim};
     font-weight: 500;
 }}
 QListWidget#NavRail::item:hover {{
-    background: {p.panel_alt};
+    background: {subtle_text_hover};
     color: {p.text};
 }}
 QListWidget#NavRail::item:selected {{
     background: {subtle_accent_bg};
     color: {p.text};
     font-weight: 600;
-    border-left: 3px solid {p.accent};
+    border-left: 2.5px solid {p.accent};
 }}
 
 QWidget#DialogFooter {{

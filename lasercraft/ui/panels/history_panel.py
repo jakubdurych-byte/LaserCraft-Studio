@@ -15,10 +15,11 @@ class HistoryPanel(QWidget):
         self._syncing = False
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(6, 6, 6, 6)
+        lay.setContentsMargins(10, 8, 10, 8)
         lay.setSpacing(6)
 
         self.list_widget = QListWidget()
+        self.list_widget.setObjectName("BorderedList")
         self.list_widget.setToolTip("Click any step to jump directly to that state")
         self.list_widget.currentRowChanged.connect(self._on_row)
         lay.addWidget(self.list_widget, 1)

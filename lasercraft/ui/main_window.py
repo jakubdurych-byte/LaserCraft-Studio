@@ -1,4 +1,4 @@
-"""LaserCraft Studio — Modern Customizable Creative Studio Main Window."""
+"""LaserCraft Studio V2 — Ground-Up Redesigned Creative Studio Shell & Main Window."""
 
 from __future__ import annotations
 
@@ -7,10 +7,10 @@ import os
 from dataclasses import replace
 from typing import Callable
 
+import numpy as np
 from PyQt6.QtCore import QByteArray, QSettings, QSize, Qt, QTimer
-from PyQt6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPainter, QPixmap, QShortcut
+from PyQt6.QtGui import QAction, QActionGroup, QColor, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PyQt6.QtWidgets import (
-    QDockWidget,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -21,9 +21,10 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
+    QSplitter,
     QStatusBar,
     QTabBar,
-    QToolBar,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -37,14 +38,18 @@ from lasercraft.core.tasks import TaskManager
 from lasercraft.io.formats import SUPPORTED_INPUT_EXTENSIONS, load_image
 from lasercraft.ui import animations, icons, preferences, theme
 from lasercraft.ui.canvas import StudioCanvas
+from lasercraft.ui.command_palette import CommandItem, CommandPaletteDialog
 from lasercraft.ui.dialogs import (
     ExportDialog,
     NewDocumentDialog,
     ResizeDialog,
     RotateStraightenDialog,
 )
+from lasercraft.ui.home_screen import StudioHomeScreen
+from lasercraft.ui.inspector import StudioInspector
 from lasercraft.ui.panels.adjustments_panel import AdjustmentsPanel
 from lasercraft.ui.panels.batch_panel import BatchWorkspace
+from lasercraft.ui.panels.convert_panel import ConvertWorkspace
 from lasercraft.ui.panels.cutout_panel import CutoutPanel
 from lasercraft.ui.panels.enhance_panel import EnhancePanel
 from lasercraft.ui.panels.history_panel import HistoryPanel
@@ -54,6 +59,7 @@ from lasercraft.ui.panels.properties_panel import PropertiesPanel
 from lasercraft.ui.panels.trace_panel import TracePanel
 from lasercraft.ui.preferences_dialog import StudioPreferencesDialog
 from lasercraft.ui.theme_studio import ThemeStudioDialog
+from lasercraft.ui.tool_rail import StudioToolRail
 from lasercraft.ui.toolbar_editor import ToolbarEditorDialog
 from lasercraft.ui.tools.base import CanvasTool
 from lasercraft.ui.tools.raster_tools import (
@@ -84,21 +90,18 @@ from lasercraft.ui.tools.vector_tools import (
     TextTool,
     VectorSelectTool,
 )
-from lasercraft.ui.widgets.common import button, tool_button
+from lasercraft.ui.widgets.common import button, tool_button, vdivider
+from lasercraft.vector.model import EllipseShape, RectShape, StarShape, Style, TextShape
 
 
 class LaserCraftWindow(QMainWindow):
-    """Main studio window with customizable themes, animations, workspaces, docks & toolbar."""
+    """LaserCraft Studio V2 main shell: sleek top bar, vertical workflow rail, calm canvas & unified inspector."""
 
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle(f"{APP_NAME} {__version__}")
-        self.resize(1520, 930)
-        self.setDockOptions(
-            QMainWindow.DockOption.AnimatedDocks
-            | QMainWindow.DockOption.AllowNestedDocks
-            | QMainWindow.DockOption.AllowTabbedDocks
-        )
+        self.setMinimumSize(880, 580)
+        self.resize(1460, 880)
 
         self.settings = QSettings(ORG_NAME, "Studio2")
         self.prefs_mgr = preferences.manager()
@@ -116,25 +119,25 @@ class LaserCraftWindow(QMainWindow):
         self._tool_catalog: dict[str, dict[str, str]] = {}
         self._tool_actions: dict[str, QAction] = {}
         self._tool_shortcuts: list[QShortcut] = []
-        self._workspace_id: str = "design"
-        self._default_dock_state: QByteArray | None = None
+        self._workspace_id: str = "home"
+        self._compact_mode: bool = False
+        self._inspector_visible_pref: bool = p.inspector_visible
 
         self._build_ui()
         self._build_tools()
-        self._build_docks()
-        self._default_dock_state = self.saveState()
         self._build_menus()
         self._build_status_bar()
         self._bind_tasks()
 
         self.toasts = animations.ToastManager(self)
 
-        # Apply full saved visual preferences without transition on startup
+        # Global Command Palette shortcut (Ctrl+K)
+        self._sc_palette = QShortcut(QKeySequence("Ctrl+K"), self, activated=self.open_command_palette)
+
         self._apply_all_preferences(animate_theme=False)
         self._restore_layout()
-        self.switch_workspace("design")
+        self.switch_workspace("home")
 
-        # Periodic autosave
         self._autosave_timer = QTimer(self)
         self._autosave_timer.setInterval(max(15, p.autosave_interval_sec) * 1000)
         self._autosave_timer.timeout.connect(self._run_autosave)
@@ -146,7 +149,7 @@ class LaserCraftWindow(QMainWindow):
             QTimer.singleShot(3000, lambda: self.check_updates(silent=True))
 
     # ------------------------------------------------------------------
-    # UI Construction
+    # Shell Construction (4-Zone Creative Studio Architecture)
     # ------------------------------------------------------------------
     def _build_ui(self) -> None:
         central = QWidget()
@@ -155,152 +158,253 @@ class LaserCraftWindow(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # --- Compact Modern Studio Header Bar ---
-        ws_bar = QWidget()
-        ws_bar.setObjectName("WorkspaceBar")
-        ws_bar.setFixedHeight(48)
-        ws_lay = QHBoxLayout(ws_bar)
-        ws_lay.setContentsMargins(12, 0, 12, 0)
-        ws_lay.setSpacing(10)
+        # ==================== 1. Unified Compact Top Application Bar (42px) ====================
+        top_bar = QWidget()
+        top_bar.setObjectName("StudioTopBar")
+        top_bar.setFixedHeight(42)
+        tlay = QHBoxLayout(top_bar)
+        tlay.setContentsMargins(10, 0, 10, 0)
+        tlay.setSpacing(6)
 
-        # Brand Emblem & Wordmark
-        brand_row = QHBoxLayout()
-        brand_row.setSpacing(7)
-        self.lbl_brand_icon = QLabel()
-        self.lbl_brand_icon.setFixedSize(22, 22)
-        brand_row.addWidget(self.lbl_brand_icon)
-        lbl_title = QLabel("LaserCraft")
-        lbl_title.setObjectName("BrandTitle")
-        brand_row.addWidget(lbl_title)
-        lbl_ver = QLabel(f"v{__version__}")
-        lbl_ver.setObjectName("BrandVersion")
-        brand_row.addWidget(lbl_ver)
-        ws_lay.addLayout(brand_row)
+        # Brand emblem + wordmark (click returns to Studio Home)
+        brand_btn = QToolButton()
+        brand_btn.setObjectName("Flat")
+        brand_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        brand_btn.setText("LaserCraft")
+        brand_btn.setIconSize(QSize(19, 19))
+        brand_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        brand_btn.setToolTip("LaserCraft Studio — Go to Home Hub")
+        brand_btn.setStyleSheet("font-weight: 700; font-size: 13px; padding: 3px 6px;")
+        brand_btn.clicked.connect(lambda: self.switch_workspace("home"))
+        self.btn_brand = brand_btn
+        tlay.addWidget(brand_btn)
 
-        # Subtle vertical divider
-        div1 = QFrame()
-        div1.setFrameShape(QFrame.Shape.VLine)
-        div1.setFixedHeight(20)
-        div1.setObjectName("Separator")
-        ws_lay.addWidget(div1)
+        tlay.addWidget(vdivider(18))
 
-        # Animated Workspace Navigation Bar (escape '&' as '&&' for Qt QToolButton)
-        self.ws_nav = animations.AnimatedWorkspaceNav(
-            [
-                ("design", "Design && Vector", "ws_design"),
-                ("cutout", "Cutout && BG", "ws_cutout"),
-                ("enhance", "Enhance && AI", "ws_enhance"),
-                ("laser", "Trace && Laser", "ws_laser"),
-                ("batch", "Batch", "ws_batch"),
-            ]
-        )
-        self.ws_nav.workspaceSelected.connect(self.switch_workspace)
-        self._ws_buttons = self.ws_nav.buttons()
-        ws_lay.addWidget(self.ws_nav)
+        # File & Undo/Redo Quick Cluster
+        self.btn_new_top = tool_button("new", "New Document (Ctrl+N)", self.new_document_dialog, size=15)
+        self.btn_open_top = tool_button("open", "Open File (Ctrl+O)", self.open_file_dialog, size=15)
+        self.btn_undo = tool_button("undo", "Undo (Ctrl+Z)", lambda: self.active_controller.undo() if self.active_controller else None, size=15)
+        self.btn_redo = tool_button("redo", "Redo (Ctrl+Y)", lambda: self.active_controller.redo() if self.active_controller else None, size=15)
+        self.btn_undo.setEnabled(False)
+        self.btn_redo.setEnabled(False)
+        for b in (self.btn_new_top, self.btn_open_top, self.btn_undo, self.btn_redo):
+            b.setFixedSize(28, 28)
+            tlay.addWidget(b)
 
-        ws_lay.addStretch(1)
+        tlay.addWidget(vdivider(18))
 
-        # Layout Preset quick menu button
-        self.btn_layout = QPushButton("Layout")
-        self.btn_layout.setObjectName("Tertiary")
-        self.btn_layout.setIcon(icons.icon("layout"))
-        self.btn_layout.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_layout.setToolTip("Switch or save workspace panel layouts")
-        self.btn_layout.clicked.connect(self._show_layout_menu)
-        ws_lay.addWidget(self.btn_layout)
-
-        # Quick Theme Pill (swatch + active name + Theme Studio menu)
-        self.btn_theme_pill = QPushButton("Midnight Studio")
-        self.btn_theme_pill.setObjectName("ThemePill")
-        self.btn_theme_pill.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_theme_pill.setToolTip("Quick-switch theme or open Theme Studio (Ctrl+Shift+T)")
-        self.btn_theme_pill.clicked.connect(self._show_theme_quick_menu)
-        ws_lay.addWidget(self.btn_theme_pill)
-
-        # Quick Customize Toolbar & Preferences icon buttons
-        btn_tb = tool_button("toolbar", "Customize Toolbar", self.open_toolbar_editor, size=17)
-        ws_lay.addWidget(btn_tb)
-        btn_prefs = tool_button("settings", "Preferences (Ctrl+,)", self.preferences_dialog, size=17)
-        ws_lay.addWidget(btn_prefs)
-
-        # Primary Header CTAs
-        btn_open = button("Open", "open", self.open_file_dialog, tooltip="Open Image, SVG, or Project (Ctrl+O)")
-        ws_lay.addWidget(btn_open)
-
-        btn_export = button("Export", "export", self.export_dialog, primary=True, tooltip="Export Artwork (Ctrl+E)")
-        ws_lay.addWidget(btn_export)
-        root.addWidget(ws_bar)
-
-        # --- Main Animated Stack: Index 0 = Studio Editor; Index 1 = Batch Workspace ---
-        self.main_stack = animations.AnimatedStackedWidget()
-
-        editor_page = QWidget()
-        ed_lay = QVBoxLayout(editor_page)
-        ed_lay.setContentsMargins(0, 0, 0, 0)
-        ed_lay.setSpacing(0)
-
-        # Integrated Document Tab Strip (+ inline New Document button)
-        tab_strip = QWidget()
-        tab_strip.setObjectName("DocTabStrip")
-        ts_lay = QHBoxLayout(tab_strip)
-        ts_lay.setContentsMargins(8, 0, 8, 0)
-        ts_lay.setSpacing(4)
-
+        # Center: Integrated Document Tabs + Inline New Tab
         self.doc_tabs = QTabBar()
         self.doc_tabs.setObjectName("DocTabs")
         self.doc_tabs.setTabsClosable(True)
         self.doc_tabs.setMovable(True)
         self.doc_tabs.setExpanding(False)
+        self.doc_tabs.setElideMode(Qt.TextElideMode.ElideRight)
+        self.doc_tabs.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self.doc_tabs.currentChanged.connect(self._on_doc_tab_changed)
         self.doc_tabs.tabCloseRequested.connect(self.close_document)
-        ts_lay.addWidget(self.doc_tabs)
+        self.doc_tabs.tabBarClicked.connect(self._on_doc_tab_clicked)
+        tlay.addWidget(self.doc_tabs)
 
-        btn_new_tab = tool_button("plus", "New Document (Ctrl+N)", self.new_document_dialog, size=15)
-        ts_lay.addWidget(btn_new_tab)
-        ts_lay.addStretch(1)
-        ed_lay.addWidget(tab_strip)
+        self.btn_new_tab = tool_button("plus", "New Document (Ctrl+N)", self.new_document_dialog, size=14)
+        self.btn_new_tab.setFixedSize(26, 26)
+        tlay.addWidget(self.btn_new_tab)
 
-        # Contextual Tool Options Bar
-        self.options_bar = QToolBar("Tool Options")
-        self.options_bar.setObjectName("OptionsBar")
-        self.options_bar.setMovable(False)
-        self.options_bar.setFixedHeight(40)
+        tlay.addStretch(1)
+
+        # Right: Command Search | Workspace Personality | Theme Swatch | Inspector Toggle | Settings | Export CTA
+        self.btn_cmd_search = QPushButton("Search...   Ctrl+K")
+        self.btn_cmd_search.setObjectName("CommandSearchBtn")
+        self.btn_cmd_search.setIcon(icons.icon("search"))
+        self.btn_cmd_search.setIconSize(QSize(13, 13))
+        self.btn_cmd_search.setFixedHeight(28)
+        self.btn_cmd_search.setMinimumWidth(148)
+        self.btn_cmd_search.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_cmd_search.setToolTip("Open Command Palette (Ctrl+K)")
+        self.btn_cmd_search.clicked.connect(self.open_command_palette)
+        tlay.addWidget(self.btn_cmd_search)
+
+        self.btn_layout = QPushButton("Creative")
+        self.btn_layout.setObjectName("ThemePill")
+        self.btn_layout.setIcon(icons.icon("layout"))
+        self.btn_layout.setIconSize(QSize(14, 14))
+        self.btn_layout.setFixedHeight(28)
+        self.btn_layout.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_layout.setToolTip("Switch Workspace Personality or Save Custom Layout")
+        self.btn_layout.clicked.connect(self._show_layout_menu)
+        tlay.addWidget(self.btn_layout)
+
+        self.btn_theme_pill = QPushButton("Midnight Studio")
+        self.btn_theme_pill.setObjectName("ThemePill")
+        self.btn_theme_pill.setFixedHeight(28)
+        self.btn_theme_pill.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_theme_pill.setToolTip("Quick-Switch Theme or Open Theme Studio (Ctrl+Shift+T)")
+        self.btn_theme_pill.clicked.connect(self._show_theme_quick_menu)
+        tlay.addWidget(self.btn_theme_pill)
+
+        self.btn_toggle_inspector = tool_button("panel_right", "Toggle Right Inspector Panel", self._toggle_inspector_visible, checkable=True, size=15)
+        self.btn_toggle_inspector.setFixedSize(28, 28)
+        self.btn_toggle_inspector.setChecked(self._inspector_visible_pref)
+        tlay.addWidget(self.btn_toggle_inspector)
+
+        self.btn_prefs_top = tool_button("settings", "Preferences (Ctrl+,)", self.preferences_dialog, size=15)
+        self.btn_prefs_top.setFixedSize(28, 28)
+        tlay.addWidget(self.btn_prefs_top)
+
+        self.btn_export = button("Export", "export", self.export_dialog, primary=True, tooltip="Export Artwork (Ctrl+E)")
+        self.btn_export.setFixedHeight(28)
+        tlay.addWidget(self.btn_export)
+
+        root.addWidget(top_bar)
+
+        # ==================== 2. Main Body: Left Workflow Rail + Workspace Stack ====================
+        body = QWidget()
+        blay = QHBoxLayout(body)
+        blay.setContentsMargins(0, 0, 0, 0)
+        blay.setSpacing(0)
+
+        # Left Primary Creative Workflow Rail
+        self.workflow_rail = animations.VerticalWorkflowRail(
+            items=[
+                ("home", "Home", "home", "Studio Home Hub — Projects, Presets & Quick Launch"),
+                ("---", "", "", ""),
+                ("design", "Edit", "edit", "Raster & General Creative Workspace"),
+                ("cutout", "Cutout", "ws_cutout", "AI Background Removal, Cutout & Masking"),
+                ("vector", "Vector", "vector", "Editable Vector Shapes, Bézier Paths & SVG"),
+                ("trace", "Trace", "ws_trace", "Image-to-Vector Tracing Engine"),
+                ("laser", "Laser", "ws_laser", "Laser Geometry Validator, Optimizer & Engraving"),
+                ("enhance", "AI", "ws_enhance", "Super-Resolution Upscaling & Offline AI Tools"),
+                ("---", "", "", ""),
+                ("convert", "Convert", "convert", "Quick Single-Image Format Converter"),
+                ("batch", "Batch", "ws_batch", "Multi-File Batch Processing & Automation"),
+            ],
+            footer_items=[
+                ("themes", "Themes", "palette", "Open Theme Studio (Ctrl+Shift+T)"),
+                ("prefs", "Prefs", "settings", "Studio Preferences (Ctrl+,)"),
+            ],
+        )
+        self.workflow_rail.workflowSelected.connect(self.switch_workspace)
+        self.workflow_rail.button("themes").clicked.connect(self.open_theme_studio)
+        self.workflow_rail.button("prefs").clicked.connect(self.preferences_dialog)
+        blay.addWidget(self.workflow_rail)
+
+        # Main Animated View Stack:
+        # 0 = Home Hub | 1 = Studio Editor (Tools + Canvas + Inspector) | 2 = Quick Converter | 3 = Batch Pipeline
+        self.main_stack = animations.AnimatedStackedWidget()
+
+        # Page 0: Studio Home Screen
+        self.home_screen = StudioHomeScreen()
+        self.home_screen.newDocumentRequested.connect(self.new_document_dialog)
+        self.home_screen.newPresetRequested.connect(self._create_preset_document)
+        self.home_screen.openFileRequested.connect(self.open_file_dialog)
+        self.home_screen.recentFileRequested.connect(self.open_path)
+        self.home_screen.sampleArtworkRequested.connect(self.load_sample_artwork)
+        self.home_screen.workflowRequested.connect(self._launch_workflow_from_home)
+        self.home_screen.themeSelected.connect(self._switch_theme_animated)
+        self.home_screen.themeStudioRequested.connect(self.open_theme_studio)
+        self.home_screen.commandPaletteRequested.connect(self.open_command_palette)
+        self.main_stack.addWidget(self.home_screen)
+
+        # Page 1: Studio Editor Page
+        editor_page = QWidget()
+        ed_root = QHBoxLayout(editor_page)
+        ed_root.setContentsMargins(0, 0, 0, 0)
+        ed_root.setSpacing(0)
+
+        # Left Grouped Tool Rail
+        self.tool_rail = StudioToolRail()
+        self.tool_rail.toolSelected.connect(self.select_tool)
+        self.tool_rail.customizeRequested.connect(self.open_toolbar_editor)
+        ed_root.addWidget(self.tool_rail)
+
+        # Center Canvas + Right Inspector inside smooth QSplitter
+        self.editor_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.editor_splitter.setHandleWidth(2)
+
+        canvas_col = QWidget()
+        cclay = QVBoxLayout(canvas_col)
+        cclay.setContentsMargins(0, 0, 0, 0)
+        cclay.setSpacing(0)
+
+        # Auto-hiding Contextual Tool Options Bar (ONLY shown when active tool has controls!)
+        self.options_bar = QWidget()
+        self.options_bar.setObjectName("ContextStrip")
+        self.options_bar.setFixedHeight(34)
+        ob_lay = QHBoxLayout(self.options_bar)
+        ob_lay.setContentsMargins(10, 0, 10, 0)
+        ob_lay.setSpacing(8)
         self.lbl_tool_name = QLabel("Select")
         self.lbl_tool_name.setObjectName("ToolNameBadge")
-        self.options_bar.addWidget(self.lbl_tool_name)
-        self.options_bar.addSeparator()
+        ob_lay.addWidget(self.lbl_tool_name)
+        ob_lay.addWidget(vdivider(16))
         self.options_host = QWidget()
         self.options_host_layout = QHBoxLayout(self.options_host)
-        self.options_host_layout.setContentsMargins(4, 0, 4, 0)
+        self.options_host_layout.setContentsMargins(0, 0, 0, 0)
         self.options_host_layout.setSpacing(8)
-        self.options_bar.addWidget(self.options_host)
-        ed_lay.addWidget(self.options_bar)
+        ob_lay.addWidget(self.options_host, 1)
+        self.options_bar.setVisible(False)
+        cclay.addWidget(self.options_bar)
 
-        # Central Interactive Canvas
+        # Interactive Studio Canvas
         self.canvas = StudioCanvas()
         self.canvas.grid_spacing = self._grid_spacing
         self.canvas.fileDropped.connect(self.open_path)
         self.canvas.emptyClicked.connect(self.open_file_dialog)
         self.canvas.newDocumentRequested.connect(self.new_document_dialog)
         self.canvas.themeStudioRequested.connect(self.open_theme_studio)
+        self.canvas.homeRequested.connect(lambda: self.switch_workspace("home"))
         self.canvas.recentFileClicked.connect(self.open_path)
         self.canvas.zoomChanged.connect(self._on_zoom_changed)
         self.canvas.cursorMoved.connect(self._on_cursor_moved)
-        ed_lay.addWidget(self.canvas, 1)
+        self.canvas.exportRequested.connect(self.export_dialog)
+        self.canvas.quickActionRequested.connect(self._on_canvas_quick_action)
+        cclay.addWidget(self.canvas, 1)
+        self.editor_splitter.addWidget(canvas_col)
 
+        # Build Inspector Panels
+        self.properties_panel = PropertiesPanel(self.canvas)
+        self.adjustments_panel = AdjustmentsPanel()
+        self.cutout_panel = CutoutPanel(self.canvas, self.tasks)
+        self.enhance_panel = EnhancePanel(self.tasks)
+        self.trace_panel = TracePanel(self.canvas, self.tasks)
+        self.laser_panel = LaserPanel(self.canvas)
+        self.layers_panel = LayersPanel()
+        self.history_panel = HistoryPanel()
+
+        self.inspector = StudioInspector(
+            panels={
+                "properties": self.properties_panel,
+                "adjustments": self.adjustments_panel,
+                "cutout": self.cutout_panel,
+                "enhance": self.enhance_panel,
+                "trace": self.trace_panel,
+                "laser": self.laser_panel,
+            },
+            layers_widget=self.layers_panel,
+            history_widget=self.history_panel,
+        )
+        self.inspector.collapseRequested.connect(lambda: self._set_inspector_visible(False))
+        self.editor_splitter.addWidget(self.inspector)
+        self.editor_splitter.setStretchFactor(0, 1)
+        self.editor_splitter.setStretchFactor(1, 0)
+        self.editor_splitter.setSizes([1040, preferences.current().inspector_width])
+
+        ed_root.addWidget(self.editor_splitter, 1)
         self.main_stack.addWidget(editor_page)
+
+        # Page 2: Quick Format Converter
+        self.convert_workspace = ConvertWorkspace()
+        self.main_stack.addWidget(self.convert_workspace)
+
+        # Page 3: Batch Automation Pipeline
         self.batch_workspace = BatchWorkspace(self.tasks)
         self.main_stack.addWidget(self.batch_workspace)
-        root.addWidget(self.main_stack, 1)
+
+        blay.addWidget(self.main_stack, 1)
+        root.addWidget(body, 1)
 
     def _build_tools(self) -> None:
-        self.tools_bar = QToolBar("Tools")
-        self.tools_bar.setObjectName("ToolsBar")
-        self.tools_bar.setMovable(False)
-        self.tools_bar.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.tools_bar.customContextMenuRequested.connect(self._show_toolbar_context_menu)
-        self.addToolBar(Qt.ToolBarArea.LeftToolBarArea, self.tools_bar)
-
         tool_classes = [
             VectorSelectTool, NodeEditTool, HandTool, ZoomTool,
             MoveLayerTool, RectSelectTool, EllipseSelectTool, LassoSelectTool, PolygonSelectTool,
@@ -324,8 +428,6 @@ class LaserCraftWindow(QMainWindow):
             }
             act = QAction(icons.icon(tool.icon_name), tool.name, self)
             act.setCheckable(True)
-            sc_hint = f" ({tool.shortcut})" if tool.shortcut else ""
-            act.setToolTip(f"{tool.tooltip or tool.name}{sc_hint}")
             act.triggered.connect(lambda _=False, tid=tool.id: self.select_tool(tid))
             self._tool_act_group.addAction(act)
             self._tool_actions[tool.id] = act
@@ -333,6 +435,7 @@ class LaserCraftWindow(QMainWindow):
                 sc = QShortcut(QKeySequence(tool.shortcut), self.canvas, activated=lambda tid=tool.id: self.select_tool(tid))
                 self._tool_shortcuts.append(sc)
 
+        self.tool_rail.set_catalog(self._tool_catalog)
         self._rebuild_toolbar()
         self.select_tool("vec_select")
 
@@ -343,128 +446,25 @@ class LaserCraftWindow(QMainWindow):
         icon_size: int | None = None,
         button_size: int | None = None,
     ) -> None:
-        """Populate the left toolbar dynamically from user preferences or live editor state."""
-        p = self.prefs_mgr.prefs
-        tokens = items if items is not None else p.toolbar_items
-        mode = display_mode if display_mode is not None else p.toolbar_display_mode
-        ic_sz = icon_size if icon_size is not None else p.toolbar_icon_size
-        btn_sz = button_size if button_size is not None else p.toolbar_button_size
-
-        self.tools_bar.clear()
-        self.tools_bar.setIconSize(QSize(ic_sz, ic_sz))
-        if mode == "icons_and_labels":
-            self.tools_bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        else:
-            self.tools_bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
-
-        for tok in tokens:
-            if tok == "---":
-                self.tools_bar.addSeparator()
-            elif tok.startswith("@"):
-                lbl = QLabel(tok[1:].upper())
-                lbl.setObjectName("SectionTitle")
-                lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                self.tools_bar.addWidget(lbl)
-            elif tok in self._tool_actions:
-                act = self._tool_actions[tok]
-                self.tools_bar.addAction(act)
-                w = self.tools_bar.widgetForAction(act)
-                if w is not None:
-                    w.setCursor(Qt.CursorShape.PointingHandCursor)
-                    if mode == "icons_only":
-                        w.setFixedSize(btn_sz, btn_sz)
-                    else:
-                        w.setMinimumHeight(btn_sz)
-                        w.setMaximumWidth(150)
-
-    def _show_toolbar_context_menu(self, pos) -> None:
-        menu = QMenu(self)
-        menu.addAction(icons.icon("toolbar"), "Customize Toolbar...", self.open_toolbar_editor)
-        a_io = menu.addAction("Icons Only")
-        a_io.setCheckable(True)
-        a_io.setChecked(self.prefs_mgr.prefs.toolbar_display_mode == "icons_only")
-        a_io.triggered.connect(lambda: self._set_toolbar_mode("icons_only"))
-        a_il = menu.addAction("Icons & Labels")
-        a_il.setCheckable(True)
-        a_il.setChecked(self.prefs_mgr.prefs.toolbar_display_mode == "icons_and_labels")
-        a_il.triggered.connect(lambda: self._set_toolbar_mode("icons_and_labels"))
-        menu.exec(self.tools_bar.mapToGlobal(pos))
-
-    def _set_toolbar_mode(self, mode: str) -> None:
-        self.prefs_mgr.prefs.toolbar_display_mode = mode
-        self.prefs_mgr.save(emit=False)
-        self._rebuild_toolbar()
-
-    def _build_docks(self) -> None:
-        from PyQt6.QtWidgets import QTabWidget
-
-        self.setTabPosition(Qt.DockWidgetArea.RightDockWidgetArea, QTabWidget.TabPosition.North)
-
-        def _dock(title: str, obj_name: str, widget: QWidget) -> QDockWidget:
-            d = QDockWidget(title, self)
-            d.setObjectName(obj_name)
-            d.setWidget(widget)
-            d.setMinimumWidth(318)
-            return d
-
-        self.properties_panel = PropertiesPanel(self.canvas)
-        self.adjustments_panel = AdjustmentsPanel()
-        self.cutout_panel = CutoutPanel(self.canvas, self.tasks)
-        self.enhance_panel = EnhancePanel(self.tasks)
-        self.trace_panel = TracePanel(self.canvas, self.tasks)
-        self.laser_panel = LaserPanel(self.canvas)
-        self.layers_panel = LayersPanel()
-        self.history_panel = HistoryPanel()
-
-        self.dock_props = _dock("Props", "DockProperties", self.properties_panel)
-        self.dock_adj = _dock("Adjust", "DockAdjustments", self.adjustments_panel)
-        self.dock_cutout = _dock("Cutout", "DockCutout", self.cutout_panel)
-        self.dock_enhance = _dock("AI", "DockEnhance", self.enhance_panel)
-        self.dock_trace = _dock("Trace", "DockTrace", self.trace_panel)
-        self.dock_laser = _dock("Laser", "DockLaser", self.laser_panel)
-        self.dock_layers = _dock("Layers", "DockLayers", self.layers_panel)
-        self.dock_history = _dock("History", "DockHistory", self.history_panel)
-
-        self._all_docks: dict[str, QDockWidget] = {
-            d.objectName(): d
-            for d in (
-                self.dock_props,
-                self.dock_adj,
-                self.dock_cutout,
-                self.dock_enhance,
-                self.dock_trace,
-                self.dock_laser,
-                self.dock_layers,
-                self.dock_history,
-            )
-        }
-        self._arrange_default_docks()
-
-    def _arrange_default_docks(self) -> None:
-        top_docks = (self.dock_props, self.dock_adj, self.dock_cutout, self.dock_enhance, self.dock_trace, self.dock_laser)
-        bot_docks = (self.dock_layers, self.dock_history)
-        for d in top_docks + bot_docks:
-            d.setFloating(False)
-            d.setVisible(True)
-        # Split top inspector area from bottom Layers/History BEFORE tabifying
-        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.dock_props)
-        self.splitDockWidget(self.dock_props, self.dock_layers, Qt.Orientation.Vertical)
-        for prev, nxt in zip(top_docks, top_docks[1:]):
-            self.tabifyDockWidget(prev, nxt)
-        self.tabifyDockWidget(self.dock_layers, self.dock_history)
-        self.dock_props.raise_()
-        self.dock_layers.raise_()
-        self.resizeDocks([self.dock_props], [344], Qt.Orientation.Horizontal)
-        self.resizeDocks([self.dock_props, self.dock_layers], [500, 300], Qt.Orientation.Vertical)
+        """Rebuild the left tool rail dynamically from preferences or live Toolbar Editor."""
+        self.tool_rail.rebuild(
+            items=items,
+            display_mode=display_mode,
+            icon_size=icon_size,
+            button_size=button_size,
+        )
 
     def _build_menus(self) -> None:
         mb = self.menuBar()
 
         # File
         m_file = mb.addMenu("&File")
+        self._act(m_file, "Studio Home", "Ctrl+Shift+H", "home", lambda: self.switch_workspace("home"))
+        m_file.addSeparator()
         self._act(m_file, "New Document...", "Ctrl+N", "new", self.new_document_dialog)
         self._act(m_file, "Open Image / SVG / Project...", "Ctrl+O", "open", self.open_file_dialog)
         self._act(m_file, "Import Image as Layer...", "Ctrl+Shift+I", "import", self.import_image_as_layer)
+        self._act(m_file, "Load Sample Laser Design", None, "sample", self.load_sample_artwork)
         m_file.addSeparator()
         self._act(m_file, "Save Project (.lcproj)", "Ctrl+S", "save", self.save_current_project)
         self._act(m_file, "Save Project As...", "Ctrl+Shift+S", "save", self.save_project_as)
@@ -479,6 +479,7 @@ class LaserCraftWindow(QMainWindow):
         self._act(m_edit, "Redo", "Ctrl+Y", "redo", lambda: self.active_controller.redo() if self.active_controller else None)
         QShortcut(QKeySequence("Ctrl+Shift+Z"), self, activated=lambda: self.active_controller.redo() if self.active_controller else None)
         m_edit.addSeparator()
+        self._act(m_edit, "Command Palette...", "Ctrl+K", "search", self.open_command_palette)
         self._act(m_edit, "Theme Studio...", "Ctrl+Shift+T", "palette", self.open_theme_studio)
         self._act(m_edit, "Customize Toolbar...", None, "toolbar", self.open_toolbar_editor)
         self._act(m_edit, "Preferences...", "Ctrl+,", "settings", self.preferences_dialog)
@@ -515,19 +516,25 @@ class LaserCraftWindow(QMainWindow):
         self._toggle_act(m_view, "Show Guides", "Ctrl+;", self.canvas.show_guides, lambda v: self._set_canvas_flag("show_guides", v))
         self._toggle_act(m_view, "Snap to Grid", None, self.canvas.snap_to_grid, lambda v: self._set_canvas_flag("snap_to_grid", v))
         self._toggle_act(m_view, "Snap to Objects", None, self.canvas.snap_to_objects, lambda v: self._set_canvas_flag("snap_to_objects", v))
+        self._toggle_act(m_view, "Show Floating Canvas HUD", None, self.canvas.show_hud, self._toggle_floating_hud)
 
         # Workspace & Themes
         m_ws = mb.addMenu("&Workspace")
-        m_presets = m_ws.addMenu(icons.icon("layout"), "Layout Presets")
+        m_presets = m_ws.addMenu(icons.icon("layout"), "Workspace Personalities")
         for key, cfg in preferences.WORKSPACE_PRESETS.items():
             self._act(m_presets, cfg["name"], None, "layout", lambda k=key: self.apply_workspace_preset(k))
         m_presets.addSeparator()
-        self._act(m_presets, "Save Current Layout...", None, "save", self._prompt_save_workspace)
+        self._act(m_presets, "Save Custom Workspace...", None, "save", self._prompt_save_workspace)
         self._act(m_presets, "Restore Default Layout", None, "reset", self.restore_default_layout)
 
-        m_panels = m_ws.addMenu(icons.icon("sidebar_right"), "Panels")
-        for d in self._all_docks.values():
-            m_panels.addAction(d.toggleViewAction())
+        m_panels = m_ws.addMenu(icons.icon("panel_right"), "Inspector Panels")
+        self._act(m_panels, "Toggle Right Inspector", "Tab", "panel_right", self._toggle_inspector_visible)
+        m_panels.addSeparator()
+        for pid, (label, ic_name) in StudioInspector.PANEL_META.items():
+            self._act(m_panels, label, None, ic_name, lambda p=pid: self._focus_inspector_panel(p))
+        m_panels.addSeparator()
+        self._act(m_panels, "Layers Drawer", None, "layers", lambda: (self._set_inspector_visible(True), self.inspector.set_active_bottom("layers")))
+        self._act(m_panels, "History Drawer", None, "history", lambda: (self._set_inspector_visible(True), self.inspector.set_active_bottom("history")))
 
         m_ws.addSeparator()
         self._act(m_ws, "Theme Studio...", None, "palette", self.open_theme_studio)
@@ -537,7 +544,7 @@ class LaserCraftWindow(QMainWindow):
         self.menu_themes = m_ws.addMenu(icons.icon("theme"), "Quick Switch Theme")
         self._populate_theme_menu(self.menu_themes)
 
-        # Help & Updates
+        # Help
         m_help = mb.addMenu("&Help")
         self._act(m_help, "Check for Updates...", None, "download", lambda: self.check_updates(silent=False))
         self._act(m_help, f"About {APP_NAME}", None, "info", self._show_about)
@@ -561,8 +568,6 @@ class LaserCraftWindow(QMainWindow):
             pt.setPen(Qt.PenStyle.NoPen)
             pt.drawEllipse(4, 4, 6, 6)
             pt.end()
-            from PyQt6.QtGui import QIcon
-
             act = menu.addAction(QIcon(pm), spec.name)
             act.setCheckable(True)
             act.setChecked(spec.key == theme.current().key)
@@ -571,9 +576,7 @@ class LaserCraftWindow(QMainWindow):
         menu.addAction(icons.icon("palette"), "Open Theme Studio...", self.open_theme_studio)
 
     def _act(self, menu, text: str, shortcut: str | None, icon_name: str | None, fn: Callable) -> QAction:
-        a = QAction(icons.icon(icon_name) if icon_name else icons.icon("file"), text, self)
-        if not icon_name:
-            a.setIcon(a.icon().__class__())
+        a = QAction(icons.icon(icon_name) if icon_name else QIcon(), text, self)
         if shortcut:
             a.setShortcut(shortcut)
         a.triggered.connect(lambda _=False: fn())
@@ -591,12 +594,13 @@ class LaserCraftWindow(QMainWindow):
 
     def _build_status_bar(self) -> None:
         sb = QStatusBar()
+        sb.setFixedHeight(25)
         self.setStatusBar(sb)
-        self.status_msg = QLabel("Ready — Drop an image, SVG, or .lcproj file to start.")
+        self.status_msg = QLabel("Ready — Press Ctrl+K for Command Palette, or drop a file to start.")
         sb.addWidget(self.status_msg, 1)
 
         self.task_progress = QProgressBar()
-        self.task_progress.setFixedWidth(150)
+        self.task_progress.setFixedWidth(130)
         self.task_progress.setVisible(False)
         sb.addPermanentWidget(self.task_progress)
 
@@ -610,19 +614,19 @@ class LaserCraftWindow(QMainWindow):
 
         self.btn_zoom = QToolButton()
         self.btn_zoom.setText("100%")
+        self.btn_zoom.setObjectName("Flat")
         self.btn_zoom.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_zoom.setToolTip("Click to choose zoom level")
         self.btn_zoom.clicked.connect(self._show_zoom_menu)
         sb.addPermanentWidget(self.btn_zoom)
-        self.lbl_zoom = self.btn_zoom  # backward-compatible alias
+        self.lbl_zoom = self.btn_zoom
 
-        # Live sampled pixel color swatch + coordinates
         self.lbl_swatch = QLabel()
-        self.lbl_swatch.setFixedSize(14, 14)
+        self.lbl_swatch.setFixedSize(12, 12)
         self.lbl_swatch.setStyleSheet("border-radius: 3px; border: 1px solid #444;")
         sb.addPermanentWidget(self.lbl_swatch)
 
-        self.lbl_cursor = QLabel("X: —  Y: —  RGBA: —")
+        self.lbl_cursor = QLabel("X: —  Y: —")
         self.lbl_cursor.setObjectName("StatusMono")
         sb.addPermanentWidget(self.lbl_cursor)
 
@@ -641,10 +645,11 @@ class LaserCraftWindow(QMainWindow):
 
     def _show_layout_menu(self) -> None:
         menu = QMenu(self)
+        cur_preset, _ = preferences.resolve_workspace_preset(self.prefs_mgr.prefs.workspace_preset)
         for key, cfg in preferences.WORKSPACE_PRESETS.items():
-            a = menu.addAction(icons.icon("layout"), cfg["name"])
+            a = menu.addAction(icons.icon("layout"), f"{cfg['name']}  —  {cfg['description'][:36]}…")
             a.setCheckable(True)
-            a.setChecked(self.prefs_mgr.prefs.workspace_preset == key)
+            a.setChecked(cur_preset == key)
             a.triggered.connect(lambda _=False, k=key: self.apply_workspace_preset(k))
         if self.prefs_mgr.prefs.custom_workspaces:
             menu.addSeparator()
@@ -652,7 +657,7 @@ class LaserCraftWindow(QMainWindow):
                 a = menu.addAction(icons.icon("dock"), f"Custom: {name}")
                 a.triggered.connect(lambda _=False, n=name: self.apply_workspace_preset(f"custom:{n}"))
         menu.addSeparator()
-        menu.addAction(icons.icon("save"), "Save Current Layout...", self._prompt_save_workspace)
+        menu.addAction(icons.icon("save"), "Save Current Layout as Custom...", self._prompt_save_workspace)
         menu.addAction(icons.icon("reset"), "Restore Default Layout", self.restore_default_layout)
         menu.exec(self.btn_layout.mapToGlobal(self.btn_layout.rect().bottomLeft()))
 
@@ -662,50 +667,154 @@ class LaserCraftWindow(QMainWindow):
             self.task_progress.setVisible(busy)
             self.btn_cancel_task.setVisible(busy)
             if busy:
+                raw_lbl = self.tasks.active[-1].label
+                lbl = f"{raw_lbl}..."
                 self.task_progress.setRange(0, 0)
-                self.status_msg.setText(f"{self.tasks.active[-1].label}...")
+                self.status_msg.setText(lbl)
+                if "update" not in raw_lbl.lower():
+                    self.canvas.set_processing_state(True, lbl)
             else:
                 self.status_msg.setText("Ready")
+                self.canvas.set_processing_state(False)
 
         def _prog(f: float, txt: str):
             self.task_progress.setRange(0, 100)
             self.task_progress.setValue(int(round(f * 100)))
             if txt:
                 self.status_msg.setText(txt)
+                self.canvas.set_processing_state(True, txt)
 
         self.tasks.activityChanged.connect(_act)
         self.tasks.progressChanged.connect(_prog)
 
     # ------------------------------------------------------------------
-    # Workspaces, Themes, Preferences & Tools
+    # Command Palette (Ctrl+K)
     # ------------------------------------------------------------------
-    def switch_workspace(self, wid: str) -> None:
-        self._workspace_id = wid
-        self.ws_nav.set_active(wid, animate=True)
-        is_batch = wid == "batch"
-        self.main_stack.setCurrentIndex(1 if is_batch else 0)
-        self.tools_bar.setVisible(not is_batch)
-        if is_batch:
-            for d in self._all_docks.values():
-                d.setVisible(False)
+    def open_command_palette(self) -> None:
+        cmds: list[CommandItem] = [
+            CommandItem("New Document...", "File", "new", self.new_document_dialog, "Ctrl+N", "canvas artboard create"),
+            CommandItem("Open Image, SVG, or Project...", "File", "open", self.open_file_dialog, "Ctrl+O", "import load"),
+            CommandItem("Load Sample Laser Badge", "File", "sample", self.load_sample_artwork, "", "demo example"),
+            CommandItem("Export / Convert Artwork...", "File", "export", self.export_dialog, "Ctrl+E", "save png svg webp"),
+            CommandItem("Save Project (.lcproj)", "File", "save", self.save_current_project, "Ctrl+S", "project"),
+            CommandItem("Open Theme Studio...", "Appearance", "palette", self.open_theme_studio, "Ctrl+Shift+T", "colors dark light"),
+            CommandItem("Customize Toolbar...", "Workspace", "toolbar", self.open_toolbar_editor, "", "tools rail"),
+            CommandItem("Preferences...", "Settings", "settings", self.preferences_dialog, "Ctrl+,", "options config"),
+            CommandItem("Fit Canvas to Screen", "View", "fit", lambda: self.canvas.fit_to_screen(animate=True), "Ctrl+0", "zoom reset"),
+            CommandItem("Toggle Right Inspector", "View", "panel_right", self._toggle_inspector_visible, "Tab", "panels hide show"),
+            CommandItem("Resize Image...", "Image", "resize", self.resize_image_dialog, "", "scale dimensions"),
+            CommandItem("Auto-Trim Transparent Borders", "Image", "crop", self.auto_trim_active, "", "trim transparent"),
+        ]
+        # Workflows
+        wf_list = [
+            ("home", "Studio Home Hub", "home"),
+            ("design", "Edit & Design Workspace", "edit"),
+            ("cutout", "AI Background Cutout", "ws_cutout"),
+            ("vector", "Vector Studio", "vector"),
+            ("trace", "Image-to-SVG Tracer", "ws_trace"),
+            ("laser", "Laser Cut Workshop", "ws_laser"),
+            ("enhance", "AI Upscale & Enhance", "ws_enhance"),
+            ("convert", "Quick Image Converter", "convert"),
+            ("batch", "Batch Automation Pipeline", "ws_batch"),
+        ]
+        for wid, title, ic in wf_list:
+            cmds.append(CommandItem(title, "Workflow", ic, lambda w=wid: self.switch_workspace(w), "", wid))
+
+        # Workspace Personalities
+        for key, cfg in preferences.WORKSPACE_PRESETS.items():
+            cmds.append(CommandItem(f"Workspace: {cfg['name']}", "Layout", "layout", lambda k=key: self.apply_workspace_preset(k), "", cfg["description"]))
+
+        # All Tools
+        for tid, info in self._tool_catalog.items():
+            cmds.append(CommandItem(info["name"], "Tool", info["icon"], lambda t=tid: self._select_tool_and_edit(t), info.get("shortcut", ""), info.get("group", "")))
+
+        # All Themes
+        for spec in self.theme_mgr.all_themes():
+            cmds.append(CommandItem(f"Theme: {spec.name}", "Theme", "theme", lambda k=spec.key: self._switch_theme_animated(k), "", spec.description))
+
+        dlg = CommandPaletteDialog(cmds, parent=self)
+        # Center nicely near top of window
+        center = self.mapToGlobal(self.rect().center())
+        dlg.move(center.x() - dlg.width() // 2, self.mapToGlobal(self.rect().topLeft()).y() + 86)
+        dlg.exec()
+
+    def _select_tool_and_edit(self, tid: str) -> None:
+        if self._workspace_id in ("home", "convert", "batch"):
+            self.switch_workspace("design")
+        self.select_tool(tid)
+
+    # ------------------------------------------------------------------
+    # Workflows, Workspace Personalities & Inspector Coordination
+    # ------------------------------------------------------------------
+    def _launch_workflow_from_home(self, wid: str) -> None:
+        if wid in ("batch", "convert"):
+            self.switch_workspace(wid)
+            return
+        if not self.controllers:
+            # Stay helpful: open workflow directly (user can drop or load sample)
+            self.switch_workspace(wid)
         else:
-            preset = preferences.WORKSPACE_PRESETS.get(self.prefs_mgr.prefs.workspace_preset)
-            visible_set = set(preset["docks"]) if preset else set(self._all_docks.keys())
-            focus = {
-                "design": self.dock_props,
-                "cutout": self.dock_cutout,
-                "enhance": self.dock_enhance,
-                "laser": self.dock_laser,
-            }.get(wid, self.dock_props)
-            if self.prefs_mgr.prefs.workspace_preset != "minimal":
-                visible_set.add(focus.objectName())
-            for name, d in self._all_docks.items():
-                d.setVisible(name in visible_set)
-            if focus.isVisible():
-                focus.raise_()
+            self.switch_workspace(wid)
+
+    def switch_workspace(self, wid: str) -> None:
+        if wid == "edit":
+            wid = "design"
+        self._workspace_id = wid
+        self.workflow_rail.set_active(wid, animate=True)
+
+        if wid == "home":
+            self.home_screen.refresh()
+            self.main_stack.setCurrentIndex(0)
+            return
+        if wid == "convert":
+            self.convert_workspace.set_controller(self.active_controller)
+            self.main_stack.setCurrentIndex(2)
+            return
+        if wid == "batch":
+            self.main_stack.setCurrentIndex(3)
+            return
+
+        # Canvas Editor Workflows (design | cutout | vector | trace | laser | enhance)
+        self.main_stack.setCurrentIndex(1)
+
+        wf_panels: dict[str, tuple[list[str], str]] = {
+            "design": (["properties", "adjustments", "trace"], "properties"),
+            "cutout": (["cutout", "adjustments", "properties"], "cutout"),
+            "vector": (["properties", "trace", "laser"], "properties"),
+            "trace": (["trace", "laser", "properties"], "trace"),
+            "laser": (["laser", "trace", "properties"], "laser"),
+            "enhance": (["enhance", "adjustments", "cutout"], "enhance"),
+        }
+        visible_tabs, focus_tab = wf_panels.get(wid, (["properties", "adjustments", "trace"], "properties"))
+        self.inspector.set_visible_panels(visible_tabs)
+        self.inspector.set_active_panel(focus_tab, animate=True)
+
+        cur_preset, cfg = preferences.resolve_workspace_preset(self.prefs_mgr.prefs.workspace_preset)
+        if cur_preset != "minimal" and self._inspector_visible_pref:
+            self.inspector.setVisible(True)
+            self.btn_toggle_inspector.setChecked(True)
+
+        if wid == "vector" and self.canvas._tool and self.canvas._tool.group != "vector":
+            self.select_tool("vec_select")
+
+    def _focus_inspector_panel(self, pid: str) -> None:
+        if self._workspace_id in ("home", "convert", "batch"):
+            self.switch_workspace("design")
+        self._set_inspector_visible(True)
+        self.inspector.set_active_panel(pid)
+
+    def _set_inspector_visible(self, visible: bool) -> None:
+        self._inspector_visible_pref = visible
+        self.inspector.setVisible(visible)
+        self.btn_toggle_inspector.setChecked(visible)
+        self.prefs_mgr.prefs.inspector_visible = visible
+        self.prefs_mgr.save(emit=False)
+
+    def _toggle_inspector_visible(self) -> None:
+        self._set_inspector_visible(not self.inspector.isVisible())
 
     def apply_workspace_preset(self, preset_key: str) -> None:
-        """Apply a built-in workspace layout preset or a user-saved custom workspace."""
+        """Apply a workspace personality (Creative, Minimal, Photo, Vector, Laser, Compact, or Custom)."""
         if preset_key.startswith("custom:"):
             cname = preset_key[7:]
             entry = self.prefs_mgr.prefs.custom_workspaces.get(cname)
@@ -713,50 +822,71 @@ class LaserCraftWindow(QMainWindow):
                 try:
                     if entry.get("state"):
                         self.restoreState(QByteArray(base64.b64decode(entry["state"])))
-                    self.toasts.show_toast("Workspace Applied", f"Loaded custom layout '{cname}'.", "info")
+                    if "inspector_visible" in entry:
+                        self._set_inspector_visible(bool(entry["inspector_visible"]))
+                    if "inspector_width" in entry:
+                        iw = int(entry["inspector_width"])
+                        self.editor_splitter.setSizes([max(400, self.width() - iw), iw])
+                    if "layers_collapsed" in entry:
+                        self.inspector.set_layers_collapsed(bool(entry["layers_collapsed"]))
+                    self.btn_layout.setText(cname[:14])
+                    self.toasts.show_toast("Workspace Applied", f"Loaded custom workspace '{cname}'.", "info")
                 except Exception:
                     pass
             return
 
-        cfg = preferences.WORKSPACE_PRESETS.get(preset_key)
-        if not cfg:
-            return
-        self.prefs_mgr.prefs.workspace_preset = preset_key
+        resolved_key, cfg = preferences.resolve_workspace_preset(preset_key)
+        self.prefs_mgr.prefs.workspace_preset = resolved_key
         self.prefs_mgr.save(emit=False)
 
-        want = set(cfg["docks"])
-        for name, d in self._all_docks.items():
-            d.setVisible(name in want)
-        self.tools_bar.setVisible(bool(cfg.get("show_toolbar", True)) and self._workspace_id != "batch")
-        self.options_bar.setVisible(bool(cfg.get("show_options", True)))
+        self.btn_layout.setText(cfg.get("short", cfg["name"]))
+        self.tool_rail.setVisible(bool(cfg.get("show_toolbar", True)))
+        show_insp = bool(cfg.get("show_inspector", True))
+        self._inspector_visible_pref = show_insp
+        self.inspector.setVisible(show_insp)
+        self.btn_toggle_inspector.setChecked(show_insp)
+        self.inspector.set_layers_collapsed(not bool(cfg.get("show_layers_drawer", True)))
+        self.inspector.set_visible_panels(cfg.get("panels", ["properties", "adjustments"]))
+        if cfg.get("focus_top"):
+            self.inspector.set_active_panel(cfg["focus_top"], animate=True)
+        if cfg.get("focus_bottom") and cfg.get("show_layers_drawer", True):
+            self.inspector.set_active_bottom(cfg["focus_bottom"], animate=True)
+        iw = int(cfg.get("inspector_width", 324))
+        self.editor_splitter.setSizes([max(400, self.width() - iw), iw])
+        self.workflow_rail.set_compact(bool(cfg.get("compact_rail", False)) or self._compact_mode)
+        self.canvas.show_hud = bool(cfg.get("show_hud", True))
+        self.canvas._sync_overlays()
         self.statusBar().setVisible(bool(cfg.get("show_status", True)))
-        if cfg.get("focus_top") in self._all_docks:
-            self._all_docks[cfg["focus_top"]].raise_()
-        if cfg.get("focus_bottom") in self._all_docks:
-            self._all_docks[cfg["focus_bottom"]].raise_()
-        self.toasts.show_toast("Workspace Layout", f"Switched to {cfg['name']}.", "info")
+        if not cfg.get("show_options", True):
+            self.options_bar.setVisible(False)
+
+        self.toasts.show_toast("Workspace Personality", f"Switched to {cfg['name']}.", "info")
 
     def _prompt_save_workspace(self) -> None:
-        name, ok = QInputDialog.getText(self, "Save Workspace Layout", "Name for this layout:")
+        name, ok = QInputDialog.getText(self, "Save Custom Workspace", "Workspace Layout Name:")
         if ok and name.strip():
             self.save_custom_workspace(name.strip())
 
     def save_custom_workspace(self, name: str) -> None:
         geom_b64 = base64.b64encode(bytes(self.saveGeometry())).decode("ascii")
         state_b64 = base64.b64encode(bytes(self.saveState())).decode("ascii")
-        self.prefs_mgr.save_custom_workspace(name, geom_b64, state_b64)
-        self.toasts.show_toast("Workspace Saved", f"Saved layout '{name}'.", "success")
+        sizes = self.editor_splitter.sizes()
+        iw = sizes[1] if len(sizes) == 2 and sizes[1] > 100 else 324
+        self.prefs_mgr.save_custom_workspace(
+            name,
+            geom_b64,
+            state_b64,
+            extra={
+                "inspector_visible": self.inspector.isVisible(),
+                "inspector_width": iw,
+                "layers_collapsed": self.inspector._layers_collapsed,
+            },
+        )
+        self.toasts.show_toast("Workspace Saved", f"Saved custom layout '{name}'.", "success")
 
     def restore_default_layout(self) -> None:
-        self.prefs_mgr.prefs.workspace_preset = "general"
-        self.prefs_mgr.save(emit=False)
-        self._arrange_default_docks()
-        if self._default_dock_state is not None:
-            self.restoreState(self._default_dock_state)
-        self.options_bar.setVisible(True)
-        self.tools_bar.setVisible(self._workspace_id != "batch")
-        self.statusBar().setVisible(True)
-        self.toasts.show_toast("Layout Restored", "Default studio panel layout restored.", "info")
+        self.apply_workspace_preset("creative")
+        self.toasts.show_toast("Layout Restored", "Default Creative Studio layout restored.", "info")
 
     def select_tool(self, tool_id: str) -> None:
         tool = self._tools.get(tool_id)
@@ -764,21 +894,34 @@ class LaserCraftWindow(QMainWindow):
             return
         if tool_id in self._tool_actions:
             self._tool_actions[tool_id].setChecked(True)
+        self.tool_rail.set_active_tool(tool_id)
         self.canvas.set_tool(tool)
         self.lbl_tool_name.setText(tool.name)
         while self.options_host_layout.count():
             item = self.options_host_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+            w = item.widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
         opt_w = tool.build_options_widget()
-        if opt_w is not None:
+        cur_preset, cfg = preferences.resolve_workspace_preset(self.prefs_mgr.prefs.workspace_preset)
+        if opt_w is not None and cfg.get("show_options", True):
             self.options_host_layout.addWidget(opt_w)
+            self.options_bar.setVisible(True)
+        else:
+            # Zero empty wasted chrome when tool needs no contextual options!
+            self.options_bar.setVisible(False)
 
+    # ------------------------------------------------------------------
+    # Themes & Preferences Application
+    # ------------------------------------------------------------------
     def _effective_theme_spec(self, base: theme.ThemeSpec, font_px_override: int | None = None) -> theme.ThemeSpec:
-        """Merge user preferences overrides (density, typography, effects, scale) onto a ThemeSpec."""
         p = self.prefs_mgr.prefs
-        scaled_font = font_px_override if font_px_override is not None else max(
-            9, min(20, int(round(p.font_size * (p.ui_scale_percent / 100.0))))
+        scaled_font = (
+            font_px_override
+            if font_px_override is not None
+            else max(9, min(20, int(round(p.font_size * (p.ui_scale_percent / 100.0)))))
         )
         return replace(
             base,
@@ -809,23 +952,23 @@ class LaserCraftWindow(QMainWindow):
             self.setPalette(theme.build_qpalette(spec))
             qss = theme.build_stylesheet(spec, spec.font_size, high_contrast_focus=p.high_contrast_focus)
             self.setStyleSheet(qss)
-            # Optional subtle window transparency (clamped safely so app is always readable)
             opacity = 1.0 - (max(0, min(25, spec.transparency)) / 100.0) if not p.minimal_effects_mode else 1.0
             self.setWindowOpacity(opacity)
             self._update_brand_and_pill(spec)
             self.canvas.refresh_theme()
-            self.ws_nav.update()
+            self.home_screen.refresh()
+            self.workflow_rail.update()
+            self.tool_rail.update()
             if hasattr(self, "menu_themes"):
                 self._populate_theme_menu(self.menu_themes)
 
         if animate:
-            animations.crossfade_widget(self, _do, duration_ms=210)
+            animations.crossfade_widget(self, _do, duration_ms=190)
         else:
             _do()
 
     def _update_brand_and_pill(self, spec: theme.ThemeSpec) -> None:
-        self.lbl_brand_icon.setPixmap(icons.pixmap("brand_laser", 20, spec.accent))
-        # Paint live swatch dot on the Theme Pill button
+        self.btn_brand.setIcon(icons.icon("brand_laser", "accent"))
         pm = QPixmap(14, 14)
         pm.fill(Qt.GlobalColor.transparent)
         pt = QPainter(pm)
@@ -834,14 +977,10 @@ class LaserCraftWindow(QMainWindow):
         pt.setPen(QColor(spec.accent_secondary))
         pt.drawEllipse(2, 2, 10, 10)
         pt.end()
-        from PyQt6.QtGui import QIcon
-
-        self.setPalette(theme.build_qpalette(theme.current()))
         self.btn_theme_pill.setIcon(QIcon(pm))
-        self.btn_theme_pill.setText(spec.name)
+        self.btn_theme_pill.setText("" if self._compact_mode else spec.name)
 
     def apply_theme(self, key: str, font_px: int = 12, *, animate: bool = False) -> None:
-        """Apply a theme by key (supports built-ins, aliases, custom themes & 'system')."""
         self._theme_key = key
         self._font_px = font_px
         p = self.prefs_mgr.prefs
@@ -875,17 +1014,11 @@ class LaserCraftWindow(QMainWindow):
         self.canvas.show_pixel_grid = p.show_pixel_grid
         self.canvas.snap_to_grid = p.snap_to_grid
         self.canvas.snap_to_objects = p.snap_to_objects
+        self.canvas.show_hud = p.show_floating_hud
 
-        # Dock options
-        opts = QMainWindow.DockOption.AnimatedDocks | QMainWindow.DockOption.AllowNestedDocks
-        if p.allow_tabbed_docks:
-            opts |= QMainWindow.DockOption.AllowTabbedDocks
-        self.setDockOptions(opts)
-        feats = QDockWidget.DockWidgetFeature.DockWidgetMovable | QDockWidget.DockWidgetFeature.DockWidgetClosable
-        if p.allow_floating_docks:
-            feats |= QDockWidget.DockWidgetFeature.DockWidgetFloatable
-        for d in self._all_docks.values():
-            d.setFeatures(feats)
+        resolved_ws, cfg = preferences.resolve_workspace_preset(p.workspace_preset)
+        self.btn_layout.setText(cfg.get("short", cfg["name"]))
+        self.inspector.set_layers_collapsed(p.layers_drawer_collapsed)
 
         self._rebuild_toolbar()
         if hasattr(self, "_autosave_timer"):
@@ -896,7 +1029,6 @@ class LaserCraftWindow(QMainWindow):
         self._apply_theme_spec(eff, animate=animate_theme)
 
     def open_theme_studio(self) -> None:
-        """Open the interactive Theme Studio with real-time live preview on the main window."""
         dlg = ThemeStudioDialog(
             theme.current(),
             on_live_preview=lambda spec: self._apply_theme_spec(spec, animate=False),
@@ -960,10 +1092,17 @@ class LaserCraftWindow(QMainWindow):
         if hasattr(self.prefs_mgr.prefs, attr):
             setattr(self.prefs_mgr.prefs, attr, val)
             self.prefs_mgr.save(emit=False)
+        self.canvas._sync_overlays()
         self.canvas.update()
 
+    def _toggle_floating_hud(self, val: bool) -> None:
+        self.canvas.show_hud = val
+        self.prefs_mgr.prefs.show_floating_hud = val
+        self.prefs_mgr.save(emit=False)
+        self.canvas._sync_overlays()
+
     # ------------------------------------------------------------------
-    # Multi-Document Management
+    # Multi-Document Management & Undo/Redo Sync
     # ------------------------------------------------------------------
     @property
     def active_controller(self) -> DocumentController | None:
@@ -978,16 +1117,19 @@ class LaserCraftWindow(QMainWindow):
         close_btn = QToolButton()
         close_btn.setObjectName("Flat")
         close_btn.setIcon(icons.icon("close"))
-        close_btn.setIconSize(QSize(12, 12))
-        close_btn.setFixedSize(18, 18)
+        close_btn.setIconSize(QSize(11, 11))
+        close_btn.setFixedSize(16, 16)
         close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         close_btn.setToolTip("Close Tab (Ctrl+W)")
         close_btn.clicked.connect(lambda _=False, c=ctrl: self.close_document(self.controllers.index(c)) if c in self.controllers else None)
         self.doc_tabs.setTabButton(idx, QTabBar.ButtonPosition.RightSide, close_btn)
         ctrl.dirtyChanged.connect(lambda _d, c=ctrl: self._refresh_tab_title(c))
         ctrl.titleChanged.connect(lambda _t, c=ctrl: self._refresh_tab_title(c))
+        ctrl.historyChanged.connect(self._sync_undo_redo)
         self.doc_tabs.setCurrentIndex(idx)
         self._set_active_index(idx)
+        if self._workspace_id == "home":
+            self.switch_workspace("design")
         return ctrl
 
     def _refresh_tab_title(self, ctrl: DocumentController) -> None:
@@ -997,6 +1139,29 @@ class LaserCraftWindow(QMainWindow):
 
     def _on_doc_tab_changed(self, idx: int) -> None:
         self._set_active_index(idx)
+
+    def _on_doc_tab_clicked(self, idx: int) -> None:
+        if idx >= 0 and self._workspace_id == "home":
+            self.switch_workspace("design")
+
+    def _sync_undo_redo(self) -> None:
+        ctrl = self.active_controller
+        if ctrl:
+            can_u = ctrl.history.can_undo()
+            can_r = ctrl.history.can_redo()
+            self.btn_undo.setEnabled(can_u)
+            self.btn_redo.setEnabled(can_r)
+            if can_u and ctrl.history.index > 0:
+                self.btn_undo.setToolTip(f"Undo: {ctrl.history.labels[ctrl.history.index]} (Ctrl+Z)")
+            else:
+                self.btn_undo.setToolTip("Undo (Ctrl+Z)")
+            if can_r and ctrl.history.index + 1 < len(ctrl.history.labels):
+                self.btn_redo.setToolTip(f"Redo: {ctrl.history.labels[ctrl.history.index + 1]} (Ctrl+Y)")
+            else:
+                self.btn_redo.setToolTip("Redo (Ctrl+Y)")
+        else:
+            self.btn_undo.setEnabled(False)
+            self.btn_redo.setEnabled(False)
 
     def _set_active_index(self, idx: int) -> None:
         self._active_idx = idx
@@ -1013,6 +1178,9 @@ class LaserCraftWindow(QMainWindow):
             self.laser_panel,
         ):
             panel.set_controller(ctrl)
+        if self._workspace_id == "convert":
+            self.convert_workspace.set_controller(ctrl)
+        self._sync_undo_redo()
         if ctrl:
             self.lbl_dims.setText(f"{ctrl.doc.width} × {ctrl.doc.height} px")
         else:
@@ -1040,8 +1208,76 @@ class LaserCraftWindow(QMainWindow):
         self._set_active_index(self.doc_tabs.currentIndex())
 
     # ------------------------------------------------------------------
-    # File Operations
+    # Canvas Quick Contextual Bar Actions
     # ------------------------------------------------------------------
+    def _on_canvas_quick_action(self, action: str) -> None:
+        if action == "align_center":
+            self.properties_panel._align("hcenter")
+            self.properties_panel._align("vcenter")
+        elif action == "flip_h":
+            self.properties_panel._mirror(True)
+        elif action == "rotate_cw":
+            self.properties_panel._rotate(90)
+        elif action == "duplicate":
+            self.properties_panel._duplicate_shapes()
+        elif action == "group":
+            self.properties_panel._group_shapes()
+        elif action == "delete":
+            ctrl = self.active_controller
+            if ctrl and self.canvas.selected_shape_ids:
+                want = set(self.canvas.selected_shape_ids)
+                with ctrl.edit("Delete Selected Shapes"):
+                    for lyr in ctrl.doc.all_layers():
+                        if isinstance(lyr, VectorLayer) and not lyr.locked:
+                            lyr.shapes = [s for s in lyr.shapes if s.id not in want]
+                self.canvas.set_selected_shapes([])
+        elif action == "sel_invert":
+            self.cutout_panel._mod_sel("invert")
+        elif action == "sel_feather":
+            self.cutout_panel._mod_sel("feather")
+        elif action == "sel_keep":
+            self.cutout_panel._apply_sel_cutout(True)
+        elif action == "sel_clear":
+            self._deselect()
+
+    # ------------------------------------------------------------------
+    # File Operations & Sample Artwork
+    # ------------------------------------------------------------------
+    def _create_preset_document(self, name: str, w: int, h: int, dpi: int) -> None:
+        doc = Document(w, h, name=name)
+        doc.dpi = float(dpi)
+        doc.add_layer(VectorLayer(name="Vector Layer 1"))
+        self.add_document(doc, label=f"New {name}")
+
+    def load_sample_artwork(self) -> None:
+        """Create a crisp built-in multi-layer raster + vector laser coaster demo project."""
+        w, h = 960, 660
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        # Subtle warm studio slate radial backdrop
+        dx = (xx - w / 2.0) / (w * 0.55)
+        dy = (yy - h / 2.0) / (h * 0.55)
+        dist = np.clip(np.sqrt(dx * dx + dy * dy), 0.0, 1.4)
+        r = np.clip(32 + 26 * (1.0 - dist * 0.65) + 12 * np.sin(xx / 90.0), 0, 255).astype(np.uint8)
+        g = np.clip(34 + 24 * (1.0 - dist * 0.65) + 8 * np.cos(yy / 110.0), 0, 255).astype(np.uint8)
+        b = np.clip(46 + 38 * (1.0 - dist * 0.55), 0, 255).astype(np.uint8)
+        a = np.full((h, w), 255, dtype=np.uint8)
+        rgba = np.stack([r, g, b, a], axis=-1)
+
+        doc = Document(w, h, name="Laser_Emblem_Studio")
+        doc.add_layer(RasterLayer(name="Brushed Slate Base", image=rgba))
+
+        vl = VectorLayer(name="Laser Cut & Engrave")
+        vl.shapes.append(EllipseShape(cx=480, cy=330, rx=225, ry=225, name="Outer Cut Ring", style=Style(fill=None, stroke="#ef4444", stroke_width=2.5)))
+        vl.shapes.append(EllipseShape(cx=480, cy=330, rx=196, ry=196, name="Score Ring", style=Style(fill=None, stroke="#38bdf8", stroke_width=1.6)))
+        vl.shapes.append(StarShape(cx=480, cy=330, outer=158, inner=76, points_count=6, name="Precision Star", style=Style(fill="#f59e0b", stroke="#fde68a", stroke_width=2.0, opacity=0.85)))
+        vl.shapes.append(RectShape(x=312, y=286, w=336, h=88, rx=14, name="Banner Plate", style=Style(fill="#14161f", stroke="#f59e0b", stroke_width=2.2, opacity=0.95)))
+        vl.shapes.append(TextShape(x=358, y=344, text="LASERCRAFT", font_size=36, bold=True, name="Studio Title", style=Style(fill="#f8fafc", stroke=None)))
+        doc.add_layer(vl)
+
+        self.add_document(doc, label="Sample Design")
+        self.canvas.set_selected_shapes([vl.shapes[2].id])
+        self.toasts.show_toast("Sample Loaded", "Explore vector nodes, layers, and Laser Workshop tools.", "info")
+
     def new_document_dialog(self) -> None:
         dlg = NewDocumentDialog(self)
         if dlg.exec():
@@ -1147,6 +1383,7 @@ class LaserCraftWindow(QMainWindow):
     def export_dialog(self) -> None:
         ctrl = self.active_controller
         if not ctrl:
+            self.toasts.show_toast("No Document Open", "Open or create a canvas before exporting.", "warning")
             return
         comp = ctrl.doc.composite()
         vlayers = [l for l in ctrl.doc.all_layers() if isinstance(l, VectorLayer) and l.visible]
@@ -1162,7 +1399,7 @@ class LaserCraftWindow(QMainWindow):
             self.toasts.show_toast("Export Complete", os.path.basename(dlg.exported_path), "success")
 
     # ------------------------------------------------------------------
-    # Image & Selection Actions
+    # Image & Selection Operations
     # ------------------------------------------------------------------
     def resize_image_dialog(self) -> None:
         ctrl = self.active_controller
@@ -1262,8 +1499,6 @@ class LaserCraftWindow(QMainWindow):
         ctrl = self.active_controller
         if not ctrl:
             return
-        import numpy as np
-
         with ctrl.edit("Select All", structure=False):
             ctrl.doc.selection = np.full((ctrl.doc.height, ctrl.doc.width), 255, dtype=np.uint8)
 
@@ -1277,8 +1512,35 @@ class LaserCraftWindow(QMainWindow):
         self.canvas.set_selected_shapes([])
 
     # ------------------------------------------------------------------
-    # Status, Autosave, Resize & Layout Persistence
+    # Responsive Adaptation, Status, Autosave & Persistence
     # ------------------------------------------------------------------
+    def _apply_responsive_layout(self) -> None:
+        w = self.width()
+        is_compact = w < 1140
+        if is_compact != self._compact_mode:
+            self._compact_mode = is_compact
+            if is_compact:
+                self.btn_cmd_search.setText("")
+                self.btn_cmd_search.setMinimumWidth(30)
+                self.btn_cmd_search.setFixedWidth(30)
+                self.btn_theme_pill.setText("")
+                self.workflow_rail.set_compact(True)
+            else:
+                self.btn_cmd_search.setText("Search...   Ctrl+K")
+                self.btn_cmd_search.setMinimumWidth(148)
+                self.btn_cmd_search.setMaximumWidth(210)
+                self.btn_theme_pill.setText(theme.current().name)
+                _, cfg = preferences.resolve_workspace_preset(self.prefs_mgr.prefs.workspace_preset)
+                self.workflow_rail.set_compact(bool(cfg.get("compact_rail", False)))
+        if w < 980 and self.inspector.isVisible():
+            self.inspector.set_layers_collapsed(True)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._apply_responsive_layout()
+        if hasattr(self, "toasts"):
+            self.toasts.reposition()
+
     def _on_zoom_changed(self, z: float) -> None:
         self.btn_zoom.setText(f"{int(round(z * 100))}%")
 
@@ -1326,8 +1588,8 @@ class LaserCraftWindow(QMainWindow):
             self,
             f"About {APP_NAME}",
             f"<h3>{APP_NAME} {__version__}</h3>"
-            "<p>Modern, Customizable Graphics, Vector & Laser Preparation Studio.</p>"
-            "<p>Offline-first · Theme Studio · PyQt6 · OpenCV · BRIA RMBG-1.4 · Potrace/VTracer</p>",
+            "<p>Precision Creative Studio for Raster Editing, Vector Design &amp; Laser Fabrication.</p>"
+            "<p>Offline-first · Theme Studio &amp; Mixer · PyQt6 · OpenCV · BRIA RMBG-1.4 · VTracer</p>",
         )
 
     def check_updates(self, silent: bool = False) -> None:
@@ -1341,11 +1603,7 @@ class LaserCraftWindow(QMainWindow):
                     self.toasts.show_toast("Up to Date", f"You're running the latest version (v{info.current_version}).", "success")
                 return
 
-            msg = (
-                f"A new version of {APP_NAME} is available!\n\n"
-                f"Installed: v{info.current_version}\n"
-                f"Latest: v{info.latest_version}\n"
-            )
+            msg = f"A new version of {APP_NAME} is available!\n\nInstalled: v{info.current_version}\nLatest: v{info.latest_version}\n"
             if info.notes:
                 msg += f"\nRelease notes:\n{info.notes[:400]}\n"
 
@@ -1385,22 +1643,19 @@ class LaserCraftWindow(QMainWindow):
 
         self.tasks.run(check_for_updates, label="Checking for Updates", on_done=_on_done, on_error=_on_err)
 
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        if hasattr(self, "toasts"):
-            self.toasts.reposition()
-
     def _restore_layout(self) -> None:
-        g = self.settings.value("ui/geometry")
-        s = self.settings.value("ui/state")
+        g = self.settings.value("ui/v2_geometry")
         if g is not None:
             self.restoreGeometry(g)
-        if s is not None:
-            self.restoreState(s)
+        iw = self.prefs_mgr.prefs.inspector_width
+        self.editor_splitter.setSizes([max(500, self.width() - iw), iw])
 
     def closeEvent(self, event) -> None:
-        self.settings.setValue("ui/geometry", self.saveGeometry())
-        self.settings.setValue("ui/state", self.saveState())
+        self.settings.setValue("ui/v2_geometry", self.saveGeometry())
+        sizes = self.editor_splitter.sizes()
+        if len(sizes) == 2 and sizes[1] >= 240:
+            self.prefs_mgr.prefs.inspector_width = sizes[1]
+            self.prefs_mgr.save(emit=False)
         for ctrl in self.controllers:
             clear_autosave(ctrl.doc.name)
         super().closeEvent(event)

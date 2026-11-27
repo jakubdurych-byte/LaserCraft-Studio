@@ -1,16 +1,16 @@
-"""AI Background Removal, Selection Refinement & Background Replacement panel."""
+"""AI Background Removal, Selection Refinement & Background Replacement panel (V2)."""
 
 from __future__ import annotations
 
 import numpy as np
 from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import QCheckBox, QFileDialog, QGridLayout, QLabel, QWidget
+from PyQt6.QtWidgets import QCheckBox, QFileDialog, QGridLayout, QWidget
 
 from lasercraft.core.controller import DocumentController
 from lasercraft.core.document import RasterLayer
 from lasercraft.core.tasks import TaskManager
 from lasercraft.ui.canvas import StudioCanvas
-from lasercraft.ui.widgets.common import ColorButton, PanelPage, SliderRow, button, combo, hbox, hint
+from lasercraft.ui.widgets.common import ColorButton, PanelPage, SliderRow, button, combo, hbox
 
 
 class CutoutPanel(PanelPage):
@@ -25,14 +25,14 @@ class CutoutPanel(PanelPage):
         # --- AI Background Removal ---
         s_ai = self.section("AI Background Removal", True)
         self.cmb_mode = combo([
-            ("General Subject (RMBG-1.4 HD)", "general"),
+            ("General Subject (RMBG-1.4)", "general"),
             ("Portrait / Hair & Fur", "portrait"),
             ("Product / Studio Object", "product"),
             ("Animal / Fur Preservation", "animal"),
             ("Object / Logo", "object"),
         ], "general")
         s_ai.addRow("Mode", self.cmb_mode)
-        self.chk_refine = QCheckBox("Edge Refinement & Alpha Matting")
+        self.chk_refine = QCheckBox("Edge Refinement && Alpha Matting")
         self.chk_refine.setChecked(True)
         self.chk_decontam = QCheckBox("Foreground Color Decontamination")
         self.chk_decontam.setChecked(True)
@@ -43,28 +43,32 @@ class CutoutPanel(PanelPage):
             s_ai.addWidget(w)
 
         s_ai.addWidget(button("Remove Background (AI)", "sparkle", self._run_ai_bg, primary=True))
-        s_ai.addLayout(hbox(
-            button("Auto-Border BG", on_click=self._run_smart_border),
-            button("Remove White", on_click=lambda: self._run_color_bg((255, 255, 255))),
-            button("Remove Black", on_click=lambda: self._run_color_bg((0, 0, 0))),
-        ))
-        self.chk_split = QCheckBox("Before / After Split Preview")
+        quick_grid = QGridLayout()
+        quick_grid.setSpacing(5)
+        quick_grid.addWidget(button("Auto-Border", on_click=self._run_smart_border), 0, 0)
+        quick_grid.addWidget(button("White BG", on_click=lambda: self._run_color_bg((255, 255, 255))), 0, 1)
+        quick_grid.addWidget(button("Black BG", on_click=lambda: self._run_color_bg((0, 0, 0))), 0, 2)
+        s_ai.addLayout(quick_grid)
+
+        self.chk_split = QCheckBox("Before / After Split Curtain")
         self.chk_split.toggled.connect(self._toggle_split)
         s_ai.addWidget(self.chk_split)
 
         # --- Selection Refinement ---
         s_sel = self.section("Selection & Cutout Refinement", True)
         grid = QGridLayout()
+        grid.setSpacing(5)
         grid.addWidget(button("Select Subject", "subject", self._select_subject), 0, 0)
         grid.addWidget(button("Invert", "selection_invert", lambda: self._mod_sel("invert")), 0, 1)
         grid.addWidget(button("Expand +2px", "selection_expand", lambda: self._mod_sel("expand")), 1, 0)
         grid.addWidget(button("Contract -2px", "selection_contract", lambda: self._mod_sel("contract")), 1, 1)
         grid.addWidget(button("Feather 3px", "feather", lambda: self._mod_sel("feather")), 2, 0)
-        grid.addWidget(button("Clear Selection", "deselect", self._clear_sel), 2, 1)
+        grid.addWidget(button("Deselect", "deselect", self._clear_sel), 2, 1)
         s_sel.addLayout(grid)
         s_sel.addLayout(hbox(
-            button("Keep Selected", "scissors", lambda: self._apply_sel_cutout(True), primary=True),
-            button("Delete Selected", "trash", lambda: self._apply_sel_cutout(False)),
+            button("Keep Inside", "scissors", lambda: self._apply_sel_cutout(True), primary=True),
+            button("Delete Inside", "trash", lambda: self._apply_sel_cutout(False), danger=True),
+            spacing=6,
         ))
 
         # --- Background Replacement ---
@@ -74,13 +78,12 @@ class CutoutPanel(PanelPage):
             ("Solid Color", "solid"),
             ("Gradient", "gradient"),
             ("Custom Image...", "image"),
-            ("Blur Original Background", "blur_original"),
+            ("Blur Original BG", "blur_original"),
         ], "solid")
         s_bg.addRow("Type", self.cmb_bg)
         self.col_bg1 = ColorButton("#FFFFFF")
         self.col_bg2 = ColorButton("#1E293B")
-        s_bg.addRow("Color 1", self.col_bg1)
-        s_bg.addRow("Color 2", self.col_bg2)
+        s_bg.addRow("Colors", self._color_pair(self.col_bg1, self.col_bg2))
         self.btn_pick_img = button("Choose Background Image...", "open", self._pick_bg_image)
         s_bg.addWidget(self.btn_pick_img)
         self.sl_bg_blur = SliderRow("Original Blur Radius", 1, 50, 15, suffix=" px")
@@ -88,7 +91,7 @@ class CutoutPanel(PanelPage):
         s_bg.addWidget(self.sl_bg_blur)
         s_bg.addWidget(self.sl_bg_bright)
 
-        self.chk_shadow = QCheckBox("Add Drop Shadow Behind Subject")
+        self.chk_shadow = QCheckBox("Drop Shadow Behind Subject")
         self.sl_sh_blur = SliderRow("Shadow Blur", 1, 60, 18, suffix=" px")
         self.sl_sh_op = SliderRow("Shadow Opacity", 5, 100, 45, suffix="%")
         self.sl_sh_ox = SliderRow("Shadow Offset X", -60, 60, 0, suffix=" px")
@@ -96,6 +99,12 @@ class CutoutPanel(PanelPage):
         for w in (self.chk_shadow, self.sl_sh_blur, self.sl_sh_op, self.sl_sh_ox, self.sl_sh_oy):
             s_bg.addWidget(w)
         s_bg.addWidget(button("Apply Background Replacement", "check", self._apply_bg_replace, primary=True))
+
+    @staticmethod
+    def _color_pair(a: QWidget, b: QWidget) -> QWidget:
+        w = QWidget()
+        w.setLayout(hbox(a, b, None, spacing=6))
+        return w
 
     def set_controller(self, ctrl: DocumentController | None) -> None:
         self.ctrl = ctrl
@@ -178,8 +187,12 @@ class CutoutPanel(PanelPage):
         from lasercraft.raster.selection import contract_mask, expand_mask, feather_mask, invert_mask
 
         m = self.ctrl.doc.selection
-        fn = {"invert": invert_mask, "expand": lambda x: expand_mask(x, 2),
-              "contract": lambda x: contract_mask(x, 2), "feather": lambda x: feather_mask(x, 3)}[op]
+        fn = {
+            "invert": invert_mask,
+            "expand": lambda x: expand_mask(x, 2),
+            "contract": lambda x: contract_mask(x, 2),
+            "feather": lambda x: feather_mask(x, 3),
+        }[op]
         with self.ctrl.edit(f"Selection {op.title()}", structure=False):
             self.ctrl.doc.selection = fn(m)
 
@@ -198,6 +211,7 @@ class CutoutPanel(PanelPage):
         sel = self.ctrl.doc.selection
         if sel.shape[:2] != lyr.image.shape[:2]:
             import cv2
+
             sel = cv2.resize(sel, (lyr.width, lyr.height), interpolation=cv2.INTER_LINEAR)
         res = apply_mask_to_rgba(lyr.rendered(), sel, keep_inside=keep_inside)
         with self.ctrl.edit("Keep Selection Cutout" if keep_inside else "Delete Selection", structure=False):
@@ -209,6 +223,7 @@ class CutoutPanel(PanelPage):
         path, _ = QFileDialog.getOpenFileName(self, "Choose Background Image", "", "Images (*.png *.jpg *.jpeg *.webp *.bmp *.tiff)")
         if path:
             from lasercraft.io.formats import load_image
+
             self._bg_image, _ = load_image(path)
             self.cmb_bg.setCurrentIndex(self.cmb_bg.findData("image"))
 

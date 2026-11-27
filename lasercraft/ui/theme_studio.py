@@ -1,4 +1,4 @@
-"""Theme Studio — Interactive visual theme designer, preset gallery & live preview workspace."""
+"""Theme Studio V2 — Expressive Theme Platform, Component Mixer & Live Studio Preview."""
 
 from __future__ import annotations
 
@@ -21,7 +21,6 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
-    QListWidgetItem,
     QMessageBox,
     QProgressBar,
     QPushButton,
@@ -31,7 +30,6 @@ from PyQt6.QtWidgets import (
     QSlider,
     QSplitter,
     QTabWidget,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -45,6 +43,7 @@ from .widgets.common import (
     ToggleSwitch,
     button,
     combo,
+    form_row,
     hbox,
     hint,
     section_title,
@@ -70,9 +69,9 @@ COLOR_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
             ("window", "Window Background"),
             ("panel", "Panel Surface"),
             ("panel_alt", "Elevated Surface"),
-            ("sidebar", "Sidebar Surface"),
-            ("toolbar", "Toolbar Surface"),
-            ("pasteboard", "Canvas Background"),
+            ("sidebar", "Rail / Sidebar"),
+            ("toolbar", "Tool Rail"),
+            ("pasteboard", "Canvas Surround"),
         ],
     ),
     (
@@ -84,7 +83,7 @@ COLOR_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
             ("field_hover", "Hover Surface"),
             ("border", "Subtle Border"),
             ("border_strong", "Strong Border"),
-            ("divider", "Divider Line"),
+            ("divider", "Hairline Divider"),
         ],
     ),
     (
@@ -92,7 +91,7 @@ COLOR_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         [
             ("text", "Primary Text"),
             ("text_dim", "Secondary Text"),
-            ("text_faint", "Disabled / Hint Text"),
+            ("text_faint", "Muted / Hint"),
         ],
     ),
     (
@@ -108,7 +107,7 @@ COLOR_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
 
 
 class _ThemeSwatchCard(QPushButton):
-    """Visual card displaying a theme's miniature UI palette, atmosphere & identity."""
+    """Visual gallery tile showing a theme's miniature V2 layout, palette & personality."""
 
     def __init__(self, spec: theme.ThemeSpec, active: bool = False, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -117,7 +116,7 @@ class _ThemeSwatchCard(QPushButton):
         self.setCheckable(True)
         self.setChecked(active)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(70)
+        self.setFixedHeight(72)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setToolTip(f"{spec.name}\n{spec.description}")
 
@@ -128,40 +127,34 @@ class _ThemeSwatchCard(QPushButton):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         rect = QRectF(1.5, 1.5, self.width() - 3.0, self.height() - 3.0)
-        r = max(6, cur.corner_radius)
+        r = max(5, cur.corner_radius)
 
-        # Card background reflects the previewed theme's own surface!
         painter.setBrush(QColor(p.window))
         border_col = QColor(cur.accent if self.isChecked() else (cur.border_strong if self.underMouse() else p.border_strong))
         painter.setPen(QPen(border_col, 2.0 if self.isChecked() else 1.0))
         painter.drawRoundedRect(rect, r, r)
 
-        # Mini preview chrome strip on top
-        mini_h = 16.0
-        top_rect = QRectF(rect.left() + 6, rect.top() + 6, rect.width() - 12, mini_h)
+        # Miniature left workflow rail strip
         painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(p.sidebar))
+        painter.drawRoundedRect(QRectF(rect.left() + 5, rect.top() + 5, 14, rect.height() - 10), 3, 3)
+        painter.setBrush(QColor(p.accent))
+        painter.drawRoundedRect(QRectF(rect.left() + 6, rect.top() + 10, 2.5, 12), 1.2, 1.2)
+        painter.drawEllipse(QRectF(rect.left() + 10, rect.top() + 12, 6, 6))
+
+        # Top preview strip + palette dots
+        top_x = rect.left() + 24
+        top_w = rect.width() - 30
         painter.setBrush(QColor(p.panel))
-        painter.drawRoundedRect(top_rect, 4, 4)
+        painter.drawRoundedRect(QRectF(top_x, rect.top() + 6, top_w, 14), 3, 3)
 
-        # Mini accent pill inside preview chrome
-        pill_rect = QRectF(top_rect.left() + 5, top_rect.top() + 4, 28, 8)
-        if p.gradient_enabled:
-            grad = QLinearGradient(pill_rect.left(), 0, pill_rect.right(), 0)
-            grad.setColorAt(0.0, QColor(p.gradient_start))
-            grad.setColorAt(1.0, QColor(p.gradient_end))
-            painter.setBrush(grad)
-        else:
-            painter.setBrush(QColor(p.accent))
-        painter.drawRoundedRect(pill_rect, 3, 3)
-
-        # Mini palette dots on right of top bar
         dots = (p.accent, p.accent_secondary, p.panel_alt, p.text)
-        dx = top_rect.right() - 8
+        dx = rect.right() - 10
         for col in reversed(dots):
             painter.setBrush(QColor(col))
             painter.setPen(QPen(QColor(p.border_strong), 0.7))
-            painter.drawEllipse(QRectF(dx - 8, top_rect.top() + 4, 8, 8))
-            dx -= 11
+            painter.drawEllipse(QRectF(dx - 7, rect.top() + 9.5, 7, 7))
+            dx -= 10
 
         # Theme Name
         f = QFont()
@@ -169,33 +162,31 @@ class _ThemeSwatchCard(QPushButton):
         f.setBold(True)
         painter.setFont(f)
         painter.setPen(QColor(p.text))
-        painter.drawText(QRectF(rect.left() + 10, rect.top() + 27, rect.width() - 62, 18), Qt.AlignmentFlag.AlignLeft, p.name)
+        painter.drawText(QRectF(top_x + 2, rect.top() + 25, top_w - 50, 18), Qt.AlignmentFlag.AlignLeft, p.name)
 
-        # Mode / Custom badge
+        # Style tag
         tag = "Custom" if not p.builtin else ("Dark" if p.dark else "Light")
         f2 = QFont()
         f2.setPointSize(7)
         painter.setFont(f2)
         painter.setPen(QColor(p.text_dim))
-        painter.drawText(QRectF(rect.right() - 56, rect.top() + 28, 48, 16), Qt.AlignmentFlag.AlignRight, tag)
+        painter.drawText(QRectF(rect.right() - 52, rect.top() + 27, 44, 14), Qt.AlignmentFlag.AlignRight, tag)
 
-        # Short description line
+        # Description line
         f3 = QFont()
         f3.setPointSize(8)
         painter.setFont(f3)
         painter.setPen(QColor(p.text_faint))
-        desc = p.description or ("Dark creative studio" if p.dark else "Light creative studio")
-        elided = painter.fontMetrics().elidedText(desc, Qt.TextElideMode.ElideRight, int(rect.width() - 20))
-        painter.drawText(QRectF(rect.left() + 10, rect.top() + 48, rect.width() - 20, 18), Qt.AlignmentFlag.AlignLeft, elided)
+        desc = p.description or ("Dark studio" if p.dark else "Light studio")
+        elided = painter.fontMetrics().elidedText(desc, Qt.TextElideMode.ElideRight, int(top_w - 4))
+        painter.drawText(QRectF(top_x + 2, rect.top() + 46, top_w - 4, 18), Qt.AlignmentFlag.AlignLeft, elided)
         painter.end()
 
 
 class _GradientPreviewStrip(QWidget):
-    """Visual strip previewing the theme's accent gradient at its configured angle."""
-
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setFixedHeight(34)
+        self.setFixedHeight(32)
         self._spec = theme.current()
 
     def set_spec(self, spec: theme.ThemeSpec) -> None:
@@ -218,21 +209,25 @@ class _GradientPreviewStrip(QWidget):
         painter.drawRoundedRect(rect, max(4, p.corner_radius), max(4, p.corner_radius))
 
         f = QFont()
-        f.setPointSize(9)
+        f.setPointSize(8)
         f.setBold(True)
         painter.setFont(f)
         painter.setPen(QColor(p.accent_text))
-        label = f"Gradient {p.gradient_angle}° ({p.gradient_start.upper()} → {p.gradient_end.upper()})" if p.gradient_enabled else f"Solid Accent ({p.accent.upper()})"
+        label = (
+            f"Gradient {p.gradient_angle}° ({p.gradient_start.upper()} → {p.gradient_end.upper()})"
+            if p.gradient_enabled
+            else f"Solid Accent ({p.accent.upper()})"
+        )
         painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, label)
         painter.end()
 
 
 class _StudioMiniPreview(QWidget):
-    """Custom-painted miniature of the full LaserCraft Studio window using the draft ThemeSpec."""
+    """Custom-painted miniature of the V2 LaserCraft Studio layout using the draft ThemeSpec."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setMinimumHeight(230)
+        self.setMinimumHeight(220)
         self._spec = theme.current()
 
     def set_spec(self, spec: theme.ThemeSpec) -> None:
@@ -244,121 +239,118 @@ class _StudioMiniPreview(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = float(self.width()), float(self.height())
-        r = max(4, min(14, p.corner_radius))
+        r = max(3, min(12, p.corner_radius))
 
-        # Window frame
         outer = QRectF(1, 1, w - 2, h - 2)
         painter.setBrush(QColor(p.window))
         painter.setPen(QPen(QColor(p.border_strong), max(1, p.border_width)))
         painter.drawRoundedRect(outer, r, r)
 
-        # Top workspace bar
-        top_h = 30.0
+        # Unified Top Application Bar
+        top_h = 26.0
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(p.window))
         painter.drawRoundedRect(QRectF(2, 2, w - 4, top_h), r, r)
         painter.setPen(QPen(QColor(p.divider), 1.0))
         painter.drawLine(QPointF(2, top_h), QPointF(w - 2, top_h))
 
-        # Brand dot + tabs
+        # Brand dot + centered doc tab + export button
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(p.accent))
-        painter.drawEllipse(QRectF(12, 10, 10, 10))
-        tab_x = 30.0
-        for idx, tw in enumerate((42.0, 38.0, 44.0)):
-            tr = QRectF(tab_x, 8, tw, 14)
-            painter.setBrush(QColor(p.selection if idx == 0 else p.panel_alt))
-            painter.drawRoundedRect(tr, max(2, r // 2), max(2, r // 2))
-            if idx == 0:
-                painter.setBrush(QColor(p.accent))
-                painter.drawRoundedRect(QRectF(tab_x + 4, top_h - 3.5, tw - 8, 2.5), 1, 1)
-            tab_x += tw + 6
+        painter.drawEllipse(QRectF(10, 9, 8, 8))
+        painter.setBrush(QColor(p.panel_alt))
+        painter.drawRoundedRect(QRectF(36, 7, 68, 13), max(2, r // 2), max(2, r // 2))
+        cta = QRectF(w - 48, 6, 40, 15)
+        painter.setBrush(QColor(p.accent))
+        painter.drawRoundedRect(cta, max(2, r // 2), max(2, r // 2))
 
-        # Primary Export CTA in top-right
-        cta = QRectF(w - 54, 7, 44, 17)
-        if p.gradient_enabled:
-            g = QLinearGradient(cta.left(), cta.top(), cta.right(), cta.bottom())
-            g.setColorAt(0.0, QColor(p.gradient_start))
-            g.setColorAt(1.0, QColor(p.gradient_end))
-            painter.setBrush(g)
-        else:
-            painter.setBrush(QColor(p.accent))
-        painter.drawRoundedRect(cta, max(3, r // 2), max(3, r // 2))
-
-        # Left toolbar
-        tb_w = 28.0
-        sb_h = 20.0
+        sb_h = 18.0
         body_y = top_h + 1
         body_h = h - top_h - sb_h - 2
-        painter.setBrush(QColor(p.toolbar))
-        painter.drawRect(QRectF(2, body_y, tb_w, body_h))
-        for i in range(6):
-            tr = QRectF(7, body_y + 8 + i * 22, 18, 16)
-            painter.setBrush(QColor(p.selection if i == 0 else p.field))
-            painter.drawRoundedRect(tr, max(2, r // 2), max(2, r // 2))
-            if i == 0:
-                painter.setPen(QPen(QColor(p.accent), 1.0))
-                painter.drawRoundedRect(tr, max(2, r // 2), max(2, r // 2))
-                painter.setPen(Qt.PenStyle.NoPen)
 
-        # Right inspector panel
-        insp_w = min(132.0, w * 0.34)
+        # Far-left Vertical Workflow Rail
+        rail_w = 22.0
+        painter.setBrush(QColor(p.sidebar))
+        painter.drawRect(QRectF(2, body_y, rail_w, body_h))
+        for i in range(5):
+            ry = body_y + 8 + i * 20
+            if i == 1:
+                painter.setBrush(QColor(p.accent))
+                painter.drawRoundedRect(QRectF(3, ry + 1, 2.5, 11), 1, 1)
+            painter.setBrush(QColor(p.selection if i == 1 else p.field))
+            painter.drawRoundedRect(QRectF(7, ry, 13, 13), 3, 3)
+
+        # Left Grouped Tool Rail
+        tb_x = 2 + rail_w
+        tb_w = 18.0
+        painter.setBrush(QColor(p.toolbar))
+        painter.drawRect(QRectF(tb_x, body_y, tb_w, body_h))
+        for i in range(6):
+            painter.setBrush(QColor(p.selection if i == 0 else p.field))
+            painter.drawRoundedRect(QRectF(tb_x + 4, body_y + 8 + i * 18, 10, 10), 2, 2)
+
+        # Right Unified Inspector
+        insp_w = min(118.0, w * 0.32)
         insp_x = w - insp_w - 2
         painter.setBrush(QColor(p.panel))
         painter.drawRect(QRectF(insp_x, body_y, insp_w, body_h))
-        painter.setPen(QPen(QColor(p.divider), 1.0))
-        painter.drawLine(QPointF(insp_x, body_y), QPointF(insp_x, body_y + body_h))
-        painter.drawLine(QPointF(2 + tb_w, body_y), QPointF(2 + tb_w, body_y + body_h))
 
-        # Mini panel section + slider + layer rows
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(p.panel_alt))
-        painter.drawRect(QRectF(insp_x + 1, body_y, insp_w - 1, 18))
-        # Mini slider
-        painter.setBrush(QColor(p.field_hover))
-        painter.drawRoundedRect(QRectF(insp_x + 10, body_y + 30, insp_w - 20, 4), 2, 2)
+        # Inspector header + slider + layers drawer
+        painter.setBrush(QColor(p.sidebar))
+        painter.drawRect(QRectF(insp_x + 1, body_y, insp_w - 1, 16))
         painter.setBrush(QColor(p.accent))
-        painter.drawRoundedRect(QRectF(insp_x + 10, body_y + 30, (insp_w - 20) * 0.65, 4), 2, 2)
-        # Mini layer items
-        for i in range(3):
-            lr = QRectF(insp_x + 8, body_y + 52 + i * 24, insp_w - 16, 18)
+        painter.drawRect(QRectF(insp_x + 8, body_y + 14, 28, 2))
+        painter.setBrush(QColor(p.field_hover))
+        painter.drawRoundedRect(QRectF(insp_x + 10, body_y + 28, insp_w - 20, 3), 1.5, 1.5)
+        painter.setBrush(QColor(p.accent))
+        painter.drawRoundedRect(QRectF(insp_x + 10, body_y + 28, (insp_w - 20) * 0.62, 3), 1.5, 1.5)
+        # Layers split
+        ly_y = body_y + body_h * 0.56
+        painter.setBrush(QColor(p.sidebar))
+        painter.drawRect(QRectF(insp_x + 1, ly_y, insp_w - 1, 13))
+        for i in range(2):
             painter.setBrush(QColor(p.selection if i == 0 else p.panel_alt))
-            painter.drawRoundedRect(lr, max(2, r // 2), max(2, r // 2))
+            painter.drawRoundedRect(QRectF(insp_x + 8, ly_y + 18 + i * 18, insp_w - 16, 13), 3, 3)
 
-        # Central Canvas pasteboard + artwork preview
-        cv_rect = QRectF(2 + tb_w + 1, body_y, insp_x - (2 + tb_w + 1), body_h)
+        # Canvas Pasteboard + Artboard + Floating HUD
+        cv_x = tb_x + tb_w
+        cv_rect = QRectF(cv_x, body_y, insp_x - cv_x, body_h)
         painter.setBrush(QColor(p.pasteboard))
         painter.drawRect(cv_rect)
 
-        # Subtle ambient glow on preview canvas if enabled
-        if p.ambient_glow:
-            c_glow = QColor(p.accent)
-            c_glow.setAlpha(35)
-            painter.setBrush(c_glow)
-            painter.drawEllipse(cv_rect.center(), 58, 42)
-
-        # Artboard card on canvas
-        art = cv_rect.adjusted(24, 20, -24, -20)
+        art = cv_rect.adjusted(22, 18, -22, -26)
         if p.shadow_intensity > 0:
             painter.setBrush(QColor(0, 0, 0, min(110, p.shadow_intensity)))
-            painter.drawRoundedRect(art.translated(3, 4), 4, 4)
+            painter.drawRoundedRect(art.translated(2, 4), 2, 2)
         painter.setBrush(QColor("#ffffff" if not p.dark else "#181b24"))
         painter.setPen(QPen(QColor(p.border_strong), 1.0))
-        painter.drawRoundedRect(art, 3, 3)
+        painter.drawRect(art)
 
-        # Sample vector graphic inside artboard
+        # Sample vector emblem
         cx, cy = art.center().x(), art.center().y()
-        painter.setPen(QPen(QColor(p.accent), 2.0))
-        painter.setBrush(QColor(theme.rgba_css(p.accent, 0.25)) if False else QColor(p.accent))
-        c_fill = QColor(p.accent)
-        c_fill.setAlpha(65)
-        painter.setBrush(c_fill)
-        painter.drawEllipse(QRectF(cx - 26, cy - 18, 36, 36))
-        c_fill2 = QColor(p.accent_secondary)
-        c_fill2.setAlpha(75)
-        painter.setPen(QPen(QColor(p.accent_secondary), 1.8))
-        painter.setBrush(c_fill2)
-        painter.drawRoundedRect(QRectF(cx - 6, cy - 14, 34, 28), 5, 5)
+        c1 = QColor(p.accent)
+        c1.setAlpha(65)
+        painter.setPen(QPen(QColor(p.accent), 1.8))
+        painter.setBrush(c1)
+        painter.drawEllipse(QRectF(cx - 22, cy - 16, 32, 32))
+        c2 = QColor(p.accent_secondary)
+        c2.setAlpha(70)
+        painter.setPen(QPen(QColor(p.accent_secondary), 1.6))
+        painter.setBrush(c2)
+        painter.drawRoundedRect(QRectF(cx - 4, cy - 12, 30, 24), 4, 4)
+
+        # Floating bottom HUD pill on canvas
+        hud_w = min(84.0, cv_rect.width() - 24)
+        hud_r = QRectF(cv_rect.center().x() - hud_w / 2.0, cv_rect.bottom() - 16, hud_w, 11)
+        painter.setBrush(QColor(p.panel_alt))
+        painter.setPen(QPen(QColor(p.border_strong), 0.8))
+        painter.drawRoundedRect(hud_r, 5, 5)
+
+        # Hairline dividers
+        painter.setPen(QPen(QColor(p.divider), 1.0))
+        painter.drawLine(QPointF(tb_x, body_y), QPointF(tb_x, body_y + body_h))
+        painter.drawLine(QPointF(cv_x, body_y), QPointF(cv_x, body_y + body_h))
+        painter.drawLine(QPointF(insp_x, body_y), QPointF(insp_x, body_y + body_h))
 
         # Status bar
         sb_rect = QRectF(2, h - sb_h - 1, w - 4, sb_h)
@@ -371,14 +363,18 @@ class _StudioMiniPreview(QWidget):
         f.setPointSize(7)
         painter.setFont(f)
         painter.setPen(QColor(p.text_dim))
-        painter.drawText(sb_rect.adjusted(8, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, f"{p.name}  •  100%  •  1920 × 1080")
+        painter.drawText(
+            sb_rect.adjusted(8, 0, -8, 0),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            f"{p.name}  ·  {p.panel_style.title()}  ·  {p.canvas_style.replace('_', ' ').title()}",
+        )
         painter.end()
 
 
 class ThemeStudioDialog(QDialog):
-    """Creative visual Theme Studio with live preview, full token customization & preset management."""
+    """Creative visual Theme Studio V2 with Preset Gallery, Component Mixer & Live Preview."""
 
-    liveThemeChanged = pyqtSignal(object)  # emits ThemeSpec when Live Apply is toggled on
+    liveThemeChanged = pyqtSignal(object)
 
     def __init__(
         self,
@@ -388,8 +384,8 @@ class ThemeStudioDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Theme Studio — LaserCraft Studio")
-        self.resize(1220, 760)
-        self.setMinimumSize(960, 620)
+        self.resize(1240, 770)
+        self.setMinimumSize(940, 600)
 
         self._original_spec = initial_spec
         self._base_spec = theme.BUILTIN_THEMES.get(initial_spec.key, initial_spec)
@@ -399,7 +395,6 @@ class ThemeStudioDialog(QDialog):
         self._syncing = False
         self._accepted = False
 
-        # Debounce timer so dragging sliders feels super crisp
         self._preview_timer = QTimer(self)
         self._preview_timer.setSingleShot(True)
         self._preview_timer.setInterval(35)
@@ -419,73 +414,67 @@ class ThemeStudioDialog(QDialog):
         return self._draft
 
     # ------------------------------------------------------------------
-    # Layout Construction
-    # ------------------------------------------------------------------
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # Header Bar
+        # Header
         hdr = QWidget()
-        hdr.setObjectName("WorkspaceBar")
+        hdr.setObjectName("StudioTopBar")
         hlay = QHBoxLayout(hdr)
         hlay.setContentsMargins(16, 10, 16, 10)
         hlay.setSpacing(10)
 
         ic = QLabel()
-        ic.setPixmap(icons.pixmap("palette", 22, theme.current().accent))
+        ic.setPixmap(icons.pixmap("palette", 20, theme.current().accent))
         hlay.addWidget(ic)
-        title_box = QVBoxLayout()
-        title_box.setSpacing(0)
+        tb = QVBoxLayout()
+        tb.setSpacing(0)
         t = QLabel("Theme Studio")
         t.setObjectName("PageTitle")
-        title_box.addWidget(t)
-        title_box.addWidget(hint("Design your own atmosphere, colors, geometry, typography & motion in real time."))
-        hlay.addLayout(title_box, 1)
+        tb.addWidget(t)
+        tb.addWidget(hint("Customize palettes, surface styles, canvas atmosphere, iconography & mix theme components live."))
+        hlay.addLayout(tb, 1)
 
-        # Live-apply switch
         self.sw_live = ToggleSwitch(True)
         self.sw_live.toggled.connect(self._on_live_toggled)
-        hlay.addWidget(QLabel("Live Apply to App"))
+        hlay.addWidget(QLabel("Live Apply"))
         hlay.addWidget(self.sw_live)
 
-        # Randomize generator button + mode combo
         self.cmb_rand_mode = combo(
             [("Any Style", "any"), ("Dark", "dark"), ("Light", "light"), ("Vibrant", "vibrant"), ("Muted", "muted")],
             "any",
         )
-        self.cmb_rand_mode.setFixedWidth(96)
+        self.cmb_rand_mode.setMinimumWidth(114)
         hlay.addWidget(self.cmb_rand_mode)
         hlay.addWidget(button("Randomize", "dice", self._randomize_theme, tooltip="Generate a harmonious theme"))
         root.addWidget(hdr)
 
-        # 3-Pane Splitter: Gallery | Editor Tabs | Live Preview
+        # 3-Pane Splitter
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.addWidget(self._build_left_gallery())
         splitter.addWidget(self._build_center_editor())
         splitter.addWidget(self._build_right_preview())
-        splitter.setSizes([275, 520, 425])
+        splitter.setSizes([275, 535, 420])
         root.addWidget(splitter, 1)
 
-        # Footer Bar
+        # Footer
         footer = QWidget()
         footer.setObjectName("DialogFooter")
         flay = QHBoxLayout(footer)
         flay.setContentsMargins(16, 10, 16, 10)
         flay.setSpacing(8)
-
-        flay.addWidget(QLabel("Theme Name:"))
+        flay.addWidget(QLabel("Name:"))
         self.ed_name = QLineEdit(self._draft.name)
-        self.ed_name.setFixedWidth(210)
+        self.ed_name.setFixedWidth(200)
         self.ed_name.textEdited.connect(self._on_name_edited)
         flay.addWidget(self.ed_name)
-
-        flay.addWidget(button("Reset Theme", "reset", self._reset_entire_theme, tooltip="Restore current theme to defaults"))
-        flay.addWidget(button("Save as Custom...", "save", self._save_as_custom))
+        flay.addWidget(button("Reset", "reset", self._reset_entire_theme, tertiary=True))
+        flay.addWidget(button("Save Custom...", "save", self._save_as_custom))
         flay.addStretch(1)
         flay.addWidget(button("Cancel", on_click=self.reject))
-        flay.addWidget(button("Apply && Close", "check", self._accept_and_apply, primary=True))
+        flay.addWidget(button("Apply & Close", "check", self._accept_and_apply, primary=True))
         root.addWidget(footer)
 
     def _build_left_gallery(self) -> QWidget:
@@ -500,23 +489,12 @@ class ThemeStudioDialog(QDialog):
         self.search.textChanged.connect(self._populate_theme_gallery)
         lay.addWidget(self.search)
 
-        self.filter_seg = SegmentedControl(
-            [("All", "all"), ("Dark", "dark"), ("Light", "light"), ("Custom", "custom")],
-            "all",
-        )
+        self.filter_seg = SegmentedControl([("All", "all"), ("Dark", "dark"), ("Light", "light"), ("Custom", "custom")], "all")
         self.filter_seg.valueChanged.connect(lambda _v: self._populate_theme_gallery())
         lay.addWidget(self.filter_seg)
 
-        # Quick System Theme button
-        btn_sys = button(
-            "Follow OS System Theme",
-            "monitor",
-            self._apply_system_theme,
-            tooltip="Automatically match Windows/Linux dark or light mode",
-        )
-        lay.addWidget(btn_sys)
+        lay.addWidget(button("Follow OS System Theme", "monitor", self._apply_system_theme, tertiary=True))
 
-        # Scrollable cards
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -524,12 +502,11 @@ class ThemeStudioDialog(QDialog):
         self._gallery_host.setObjectName("SidebarSurface")
         self._gallery_layout = QVBoxLayout(self._gallery_host)
         self._gallery_layout.setContentsMargins(0, 2, 4, 2)
-        self._gallery_layout.setSpacing(7)
+        self._gallery_layout.setSpacing(6)
         self._gallery_layout.addStretch(1)
         scroll.setWidget(self._gallery_host)
         lay.addWidget(scroll, 1)
 
-        # Theme management buttons
         mgmt = QGridLayout()
         mgmt.setSpacing(5)
         mgmt.addWidget(button("Duplicate", "duplicate", self._duplicate_current), 0, 0)
@@ -541,39 +518,32 @@ class ThemeStudioDialog(QDialog):
 
     def _build_center_editor(self) -> QWidget:
         tabs = QTabWidget()
-        tabs.setDocumentMode(False)
+        tabs.setUsesScrollButtons(False)
         tabs.addTab(self._build_colors_tab(), icons.icon("swatch"), "Colors")
-        tabs.addTab(self._build_atmosphere_tab(), icons.icon("sparkle"), "Atmosphere")
+        tabs.addTab(self._build_atmosphere_tab(), icons.icon("sparkle"), "Surfaces")
         tabs.addTab(self._build_geometry_tab(), icons.icon("sliders"), "Geometry")
-        tabs.addTab(self._build_typography_motion_tab(), icons.icon("typography"), "Type && Motion")
+        tabs.addTab(self._build_typography_motion_tab(), icons.icon("typography"), "Type")
+        tabs.addTab(self._build_mixer_tab(), icons.icon("mix"), "Mixer")
         return tabs
 
     def _build_colors_tab(self) -> QWidget:
         host = QWidget()
         lay = QVBoxLayout(host)
-        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setContentsMargins(12, 10, 12, 10)
         lay.setSpacing(10)
 
-        # Interactive HSV/RGB/HEX Inspector pinned at top for instant creative editing
-        insp_card = QFrame()
-        insp_card.setObjectName("SurfaceSubtle")
-        ilay = QVBoxLayout(insp_card)
-        ilay.setContentsMargins(10, 8, 10, 10)
-        ilay.setSpacing(6)
         hdr_row = QHBoxLayout()
         self.lbl_editing_token = QLabel("Editing: Primary Accent")
         self.lbl_editing_token.setObjectName("SubHeading")
         hdr_row.addWidget(self.lbl_editing_token, 1)
-        self.btn_reset_token = button("Reset Color", "reset", self._reset_selected_color, tertiary=True)
-        hdr_row.addWidget(self.btn_reset_token)
-        ilay.addLayout(hdr_row)
+        hdr_row.addWidget(button("Reset Color", "reset", self._reset_selected_color, tertiary=True))
+        lay.addLayout(hdr_row)
 
         self.inspector = ColorInspectorWidget(self._draft.accent)
         self.inspector.colorChanged.connect(self._on_inspector_color)
-        ilay.addWidget(self.inspector)
-        lay.addWidget(insp_card)
+        lay.addWidget(self.inspector)
+        lay.addWidget(separator())
 
-        # Scrollable palette token rows
         scroll = QScrollArea()
         scroll.setObjectName("PanelScroll")
         scroll.setWidgetResizable(True)
@@ -587,20 +557,19 @@ class ThemeStudioDialog(QDialog):
         for grp_title, items in COLOR_GROUPS:
             vlay.addWidget(section_title(grp_title))
             grid = QGridLayout()
-            grid.setSpacing(6)
+            grid.setSpacing(5)
             for idx, (field_name, label) in enumerate(items):
                 r_idx, c_idx = idx // 2, (idx % 2) * 3
                 sw = QPushButton()
-                sw.setFixedSize(28, 24)
+                sw.setFixedSize(26, 22)
                 sw.setCursor(Qt.CursorShape.PointingHandCursor)
                 sw.setToolTip(f"Edit {label}")
                 sw.clicked.connect(lambda _=False, fn=field_name, lb=label: self._select_color_field(fn, lb))
 
                 lbl = QLabel(label)
-                lbl.setMinimumWidth(98)
-
+                lbl.setMinimumWidth(92)
                 ed = QLineEdit()
-                ed.setFixedWidth(74)
+                ed.setFixedWidth(72)
                 ed.setMaxLength(7)
                 ed.editingFinished.connect(lambda fn=field_name, e=ed: self._on_token_hex_typed(fn, e))
 
@@ -622,71 +591,76 @@ class ThemeStudioDialog(QDialog):
         host = QWidget()
         host.setObjectName("Panel")
         lay = QVBoxLayout(host)
-        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setContentsMargins(16, 12, 16, 12)
         lay.setSpacing(10)
 
-        lay.addWidget(section_title("Accent Gradient Editor"))
+        lay.addWidget(section_title("Panel, Toolbar & Canvas Architecture"))
+        self.seg_panel_style = SegmentedControl(
+            [("Flat", "flat"), ("Elevated", "elevated"), ("Bordered", "bordered"), ("Glass", "glass")],
+            "flat",
+        )
+        self.seg_panel_style.valueChanged.connect(lambda v: self._update_field("panel_style", v))
+        lay.addLayout(form_row("Panel Style", self.seg_panel_style, 110))
+
+        self.seg_tb_style = SegmentedControl([("Solid", "solid"), ("Floating", "floating"), ("Minimal", "minimal")], "solid")
+        self.seg_tb_style.valueChanged.connect(lambda v: self._update_field("toolbar_style", v))
+        lay.addLayout(form_row("Toolbar Style", self.seg_tb_style, 110))
+
+        self.cmb_canvas_style = combo(
+            [
+                ("Studio Matte", "studio_matte"),
+                ("Optical Micro-Dots", "micro_dots"),
+                ("Blueprint Grid", "blueprint"),
+                ("Darkroom Vignette", "vignette"),
+                ("Pure Flat Clean", "clean"),
+            ],
+            "micro_dots",
+            lambda v: self._update_field("canvas_style", v),
+        )
+        lay.addLayout(form_row("Canvas Surround", self.cmb_canvas_style, 110))
+
+        lay.addWidget(separator())
+        lay.addWidget(section_title("Accent Gradient & Lighting"))
         self.grad_preview = _GradientPreviewStrip()
         lay.addWidget(self.grad_preview)
 
-        w_ge, self.sw_grad = switch_row("Enable Accent Gradients", True, lambda v: self._update_field("gradient_enabled", v))
+        w_ge, self.sw_grad = switch_row("Enable Accent Gradients", False, lambda v: self._update_field("gradient_enabled", v))
         lay.addWidget(w_ge)
 
         g_row = QHBoxLayout()
-        self.btn_gstart = QPushButton("Start Color")
-        self.btn_gstart.clicked.connect(lambda: self._pick_color_dialog("gradient_start"))
-        self.btn_gend = QPushButton("End Color")
-        self.btn_gend.clicked.connect(lambda: self._pick_color_dialog("gradient_end"))
-        g_row.addWidget(self.btn_gstart)
-        g_row.addWidget(self.btn_gend)
+        g_row.addWidget(button("Start Color", on_click=lambda: self._pick_color_dialog("gradient_start")))
+        g_row.addWidget(button("End Color", on_click=lambda: self._pick_color_dialog("gradient_end")))
         lay.addLayout(g_row)
 
         self.sl_gangle = SliderRow("Gradient Angle", 0, 360, 135, suffix="°", show_reset=True)
         self.sl_gangle.valueChanged.connect(lambda v: self._update_field("gradient_angle", int(v)))
         lay.addWidget(self.sl_gangle)
 
-        lay.addWidget(separator())
-        lay.addWidget(section_title("Atmosphere, Depth & Effects"))
-
-        w_ag, self.sw_glow = switch_row(
-            "Ambient Accent Glow",
-            True,
-            lambda v: self._update_field("ambient_glow", v),
-            "Subtle luminous accent aura on the header bar, active workspace tabs, and welcome screen.",
-        )
+        w_ag, self.sw_glow = switch_row("Ambient Accent Lighting", True, lambda v: self._update_field("ambient_glow", v))
         lay.addWidget(w_ag)
 
         self.cmb_tex = combo(
-            [("None (Clean)", "none"), ("Subtle Studio Dots", "dots"), ("Fine Blueprint Grid", "grid"), ("Soft Studio Vignette", "grain")],
+            [("None", "none"), ("Studio Dots", "dots"), ("Blueprint Grid", "grid"), ("Soft Vignette", "grain")],
             "dots",
             lambda v: self._update_field("surface_texture", v),
         )
-        lay.addLayout(hbox(QLabel("Pasteboard Texture:"), self.cmb_tex))
+        lay.addLayout(form_row("Texture", self.cmb_tex, 110))
 
         self.cmb_bgfx = combo(
-            [
-                ("None", "none"),
-                ("Ambient Mesh Orbs", "ambient_mesh"),
-                ("Aurora Luminous Waves", "aurora_wave"),
-                ("Soft Dot Field", "dot_field"),
-                ("Geometric Constellation", "constellation"),
-            ],
+            [("None", "none"), ("Ambient Mesh", "ambient_mesh"), ("Aurora Wave", "aurora_wave"), ("Dot Field", "dot_field"), ("Constellation", "constellation")],
             "ambient_mesh",
             lambda v: self._update_field("background_effect", v),
         )
-        lay.addLayout(hbox(QLabel("Welcome Screen Effect:"), self.cmb_bgfx))
+        lay.addLayout(form_row("Hero Atmosphere", self.cmb_bgfx, 110))
 
-        self.sl_shadow = SliderRow("Shadow Intensity", 0, 100, 48, suffix="%", show_reset=True)
+        self.sl_shadow = SliderRow("Artboard Shadow Depth", 0, 100, 52, suffix="%", show_reset=True)
         self.sl_shadow.valueChanged.connect(lambda v: self._update_field("shadow_intensity", int(v)))
-        lay.addWidget(self.sl_shadow)
-
-        self.sl_blur = SliderRow("Frosted Overlay Intensity", 0, 100, 30, suffix="%", show_reset=True)
+        self.sl_blur = SliderRow("Overlay Opacity Depth", 0, 100, 28, suffix="%", show_reset=True)
         self.sl_blur.valueChanged.connect(lambda v: self._update_field("blur_intensity", int(v)))
-        lay.addWidget(self.sl_blur)
-
         self.sl_trans = SliderRow("Window Transparency", 0, 25, 0, suffix="%", show_reset=True)
         self.sl_trans.valueChanged.connect(lambda v: self._update_field("transparency", int(v)))
-        lay.addWidget(self.sl_trans)
+        for w in (self.sl_shadow, self.sl_blur, self.sl_trans):
+            lay.addWidget(w)
 
         lay.addStretch(1)
         scroll.setWidget(host)
@@ -699,34 +673,33 @@ class ThemeStudioDialog(QDialog):
         host = QWidget()
         host.setObjectName("Panel")
         lay = QVBoxLayout(host)
-        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setContentsMargins(16, 12, 16, 12)
         lay.setSpacing(10)
 
         lay.addWidget(section_title("Interface Density"))
-        self.seg_density = SegmentedControl(
-            [("Compact", "compact"), ("Comfortable", "comfortable"), ("Spacious", "spacious")],
-            "comfortable",
-        )
+        self.seg_density = SegmentedControl([("Compact", "compact"), ("Comfortable", "comfortable"), ("Spacious", "spacious")], "comfortable")
         self.seg_density.valueChanged.connect(lambda v: self._update_field("density", v))
         lay.addWidget(self.seg_density)
 
         lay.addWidget(separator())
-        lay.addWidget(section_title("Shape & Rhythm"))
+        lay.addWidget(section_title("Corners, Rhythm & Icon Weight"))
 
-        self.sl_radius = SliderRow("Corner Radius", 0, 16, 8, suffix=" px", show_reset=True)
+        self.sl_radius = SliderRow("Corner Radius", 0, 16, 7, suffix=" px", show_reset=True)
         self.sl_radius.valueChanged.connect(lambda v: self._update_field("corner_radius", int(v)))
         self.sl_border = SliderRow("Border Thickness", 0, 3, 1, suffix=" px", show_reset=True)
         self.sl_border.valueChanged.connect(lambda v: self._update_field("border_width", int(v)))
-        self.sl_spacing = SliderRow("UI Spacing", 2, 16, 8, suffix=" px", show_reset=True)
+        self.sl_spacing = SliderRow("Control Spacing", 2, 16, 8, suffix=" px", show_reset=True)
         self.sl_spacing.valueChanged.connect(lambda v: self._update_field("ui_spacing", int(v)))
         self.sl_pspacing = SliderRow("Panel Padding", 4, 20, 10, suffix=" px", show_reset=True)
         self.sl_pspacing.valueChanged.connect(lambda v: self._update_field("panel_spacing", int(v)))
-        self.sl_btnh = SliderRow("Button Height", 24, 42, 30, suffix=" px", show_reset=True)
+        self.sl_btnh = SliderRow("Button Height", 24, 42, 29, suffix=" px", show_reset=True)
         self.sl_btnh.valueChanged.connect(lambda v: self._update_field("button_height", int(v)))
         self.sl_iconsz = SliderRow("Icon Size", 14, 26, 18, suffix=" px", show_reset=True)
         self.sl_iconsz.valueChanged.connect(lambda v: self._update_field("icon_size", int(v)))
+        self.sl_icon_stroke = SliderRow("Icon Stroke Weight", 1.2, 2.2, 1.65, decimals=2, suffix=" px", show_reset=True)
+        self.sl_icon_stroke.valueChanged.connect(lambda v: self._update_field("icon_stroke", round(float(v), 2)))
 
-        for w in (self.sl_radius, self.sl_border, self.sl_spacing, self.sl_pspacing, self.sl_btnh, self.sl_iconsz):
+        for w in (self.sl_radius, self.sl_border, self.sl_spacing, self.sl_pspacing, self.sl_btnh, self.sl_iconsz, self.sl_icon_stroke):
             lay.addWidget(w)
 
         lay.addStretch(1)
@@ -740,14 +713,17 @@ class ThemeStudioDialog(QDialog):
         host = QWidget()
         host.setObjectName("Panel")
         lay = QVBoxLayout(host)
-        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setContentsMargins(16, 12, 16, 12)
         lay.setSpacing(10)
 
-        lay.addWidget(section_title("Typography"))
+        lay.addWidget(section_title("Typography System"))
         self.font_combo = QFontComboBox()
         self.font_combo.currentFontChanged.connect(lambda f: self._update_field("font_family", f.family()))
-        btn_def_font = button("System Default", "reset", self._reset_font_family, tertiary=True)
-        lay.addLayout(hbox(QLabel("Font Family:"), self.font_combo, btn_def_font))
+        lay.addLayout(hbox(QLabel("UI Body:"), self.font_combo, button("Default", "reset", lambda: self._update_field("font_family", ""), tertiary=True)))
+
+        self.heading_font_combo = QFontComboBox()
+        self.heading_font_combo.currentFontChanged.connect(lambda f: self._update_field("heading_font", f.family()))
+        lay.addLayout(hbox(QLabel("Headings:"), self.heading_font_combo, button("Match UI", "reset", lambda: self._update_field("heading_font", ""), tertiary=True)))
 
         self.sl_fontsize = SliderRow("Base Font Size", 9, 17, 12, suffix=" px", show_reset=True)
         self.sl_fontsize.valueChanged.connect(lambda v: self._update_field("font_size", int(v)))
@@ -758,11 +734,10 @@ class ThemeStudioDialog(QDialog):
             400,
             lambda v: self._update_field("font_weight", int(v)),
         )
-        lay.addLayout(hbox(QLabel("Font Weight:"), self.cmb_weight))
+        lay.addLayout(form_row("Font Weight", self.cmb_weight, 100))
 
         lay.addWidget(separator())
-        lay.addWidget(section_title("Animations & Transitions"))
-
+        lay.addWidget(section_title("Motion & Micro-Interactions"))
         w_an, self.sw_anim = switch_row("Enable Smooth Animations", True, lambda v: self._update_field("animations_enabled", v))
         w_rm, self.sw_rm = switch_row("Reduced Motion Mode", False, lambda v: self._update_field("reduced_motion", v))
         lay.addWidget(w_an)
@@ -772,77 +747,124 @@ class ThemeStudioDialog(QDialog):
         self.sl_aspeed.valueChanged.connect(lambda v: self._update_field("animation_speed", float(v)))
         lay.addWidget(self.sl_aspeed)
 
-        lay.addWidget(QLabel("Animation Style:"))
         self.seg_aint = SegmentedControl([("Off", "off"), ("Subtle", "subtle"), ("Expressive", "expressive")], "subtle")
         self.seg_aint.valueChanged.connect(lambda v: self._update_field("animation_intensity", v))
-        lay.addWidget(self.seg_aint)
+        lay.addLayout(form_row("Motion Style", self.seg_aint, 100))
 
         lay.addStretch(1)
         scroll.setWidget(host)
         return scroll
 
+    def _build_mixer_tab(self) -> QWidget:
+        """Mix & match independent theme components (Palette, Surfaces, Geometry, Typography)."""
+        scroll = QScrollArea()
+        scroll.setObjectName("PanelScroll")
+        scroll.setWidgetResizable(True)
+        host = QWidget()
+        host.setObjectName("Panel")
+        lay = QVBoxLayout(host)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(12)
+
+        lay.addWidget(section_title("Theme Component Mixer"))
+        lay.addWidget(
+            hint(
+                "Blend components from different themes — for example, combine Laser Forge's color palette "
+                "with Obsidian's sharp geometry and Studio Slate's calm canvas environment."
+            )
+        )
+
+        choices = [(t.name, t.key) for t in theme.manager().all_themes()]
+        self.cmb_mix_palette = combo(choices, self._draft.key)
+        self.cmb_mix_atmo = combo(choices, self._draft.key)
+        self.cmb_mix_geom = combo(choices, self._draft.key)
+        self.cmb_mix_type = combo(choices, self._draft.key)
+
+        lay.addLayout(form_row("Color Palette", self.cmb_mix_palette, 126))
+        lay.addLayout(form_row("Surfaces & Canvas", self.cmb_mix_atmo, 126))
+        lay.addLayout(form_row("Geometry & Icons", self.cmb_mix_geom, 126))
+        lay.addLayout(form_row("Type & Motion", self.cmb_mix_type, 126))
+
+        btn_row = QHBoxLayout()
+        btn_row.addWidget(button("Apply Mixed Theme", "mix", self._apply_component_mix, primary=True))
+        btn_row.addWidget(button("Shuffle Mix", "dice", self._shuffle_component_mix))
+        btn_row.addStretch(1)
+        lay.addLayout(btn_row)
+
+        lay.addStretch(1)
+        scroll.setWidget(host)
+        return scroll
+
+    def _apply_component_mix(self) -> None:
+        mgr = theme.manager()
+        mixed = theme.mix_themes(
+            self._draft,
+            palette_from=mgr.get(self.cmb_mix_palette.currentData()),
+            atmosphere_from=mgr.get(self.cmb_mix_atmo.currentData()),
+            geometry_from=mgr.get(self.cmb_mix_geom.currentData()),
+            typography_from=mgr.get(self.cmb_mix_type.currentData()),
+        )
+        self._draft = replace(mixed, name=f"{mgr.get(self.cmb_mix_palette.currentData()).name} Mix", builtin=False)
+        self._load_draft_into_controls()
+        self._schedule_preview()
+
+    def _shuffle_component_mix(self) -> None:
+        import random
+
+        keys = [t.key for t in theme.manager().all_themes()]
+        if not keys:
+            return
+        for cmb in (self.cmb_mix_palette, self.cmb_mix_atmo, self.cmb_mix_geom, self.cmb_mix_type):
+            idx = cmb.findData(random.choice(keys))
+            if idx >= 0:
+                cmb.setCurrentIndex(idx)
+        self._apply_component_mix()
+
     def _build_right_preview(self) -> QWidget:
         panel = QWidget()
         lay = QVBoxLayout(panel)
-        lay.setContentsMargins(10, 10, 12, 10)
+        lay.setContentsMargins(12, 10, 12, 10)
         lay.setSpacing(8)
 
         hdr = QHBoxLayout()
-        hdr.addWidget(section_title("LIVE STUDIO PREVIEW"))
+        hdr.addWidget(section_title("Live Studio Preview"))
         hdr.addStretch(1)
-        self.lbl_dark_badge = QLabel("Dark")
+        self.lbl_dark_badge = QLabel("Dark Theme")
         self.lbl_dark_badge.setObjectName("AccentBadge")
         hdr.addWidget(self.lbl_dark_badge)
         lay.addLayout(hdr)
 
-        # Styled sandbox container that receives the draft stylesheet!
         self.preview_sandbox = QFrame()
-        self.preview_sandbox.setObjectName("Card")
+        self.preview_sandbox.setObjectName("SurfaceSubtle")
         sblay = QVBoxLayout(self.preview_sandbox)
         sblay.setContentsMargins(10, 10, 10, 10)
         sblay.setSpacing(8)
 
-        # Preview sub-tabs
         ptabs = QTabWidget()
 
-        # Tab 1: Full Window Miniature + Quick Cards
         t_win = QWidget()
         twl = QVBoxLayout(t_win)
-        twl.setContentsMargins(8, 8, 8, 8)
+        twl.setContentsMargins(6, 8, 6, 6)
         twl.setSpacing(8)
         self.mini_studio = _StudioMiniPreview()
         twl.addWidget(self.mini_studio)
 
-        card_row = QHBoxLayout()
-        c1 = QFrame()
-        c1.setObjectName("SurfaceSubtle")
-        c1l = QVBoxLayout(c1)
-        c1l.setContentsMargins(10, 8, 10, 8)
-        c1l.addWidget(QLabel("Active Layer"))
-        c1l.addWidget(hint("Vector Cut Paths • 100%"))
-        card_row.addWidget(c1)
-
-        c2 = QFrame()
-        c2.setObjectName("SurfaceSubtle")
-        c2l = QVBoxLayout(c2)
-        c2l.setContentsMargins(10, 8, 10, 8)
-        c2l.setSpacing(6)
-        c2l.addWidget(QLabel("Laser Est."))
-        b_ok = QLabel("Ready • 14.2s")
+        info_row = QHBoxLayout()
+        info_row.setSpacing(10)
+        c1 = QLabel("Active Layer: Vector Cut Paths · 100%")
+        c1.setObjectName("Hint")
+        b_ok = QLabel("Ready · 14.2s")
         b_ok.setObjectName("Success")
-        b_ok.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
-        c2l.addWidget(b_ok)
-        card_row.addWidget(c2)
-        twl.addLayout(card_row)
+        info_row.addWidget(c1, 1)
+        info_row.addWidget(b_ok)
+        twl.addLayout(info_row)
         twl.addStretch(1)
         ptabs.addTab(t_win, "Studio")
 
-        # Tab 2: Interactive Controls
         t_ctrl = QWidget()
         tcl = QVBoxLayout(t_ctrl)
         tcl.setContentsMargins(10, 10, 10, 10)
-        tcl.setSpacing(8)
-
+        tcl.setSpacing(9)
         brow1 = QHBoxLayout()
         brow1.addWidget(button("Primary", "sparkle", primary=True))
         brow1.addWidget(button("Secondary"))
@@ -851,10 +873,8 @@ class ThemeStudioDialog(QDialog):
         tcl.addLayout(brow1)
 
         inp_row = QHBoxLayout()
-        le = QLineEdit("LaserCraft Artwork")
-        cmb_p = combo([("LightBurn SVG", 0), ("Glowforge", 1), ("PNG HD", 2)], 0)
-        inp_row.addWidget(le, 1)
-        inp_row.addWidget(cmb_p)
+        inp_row.addWidget(QLineEdit("LaserCraft Artwork"), 1)
+        inp_row.addWidget(combo([("LightBurn SVG", 0), ("Glowforge", 1), ("PNG HD", 2)], 0))
         tcl.addLayout(inp_row)
 
         sl_p = QSlider(Qt.Orientation.Horizontal)
@@ -880,21 +900,20 @@ class ThemeStudioDialog(QDialog):
         tcl.addStretch(1)
         ptabs.addTab(t_ctrl, "Controls")
 
-        # Tab 3: Lists, Menus & Status
         t_surf = QWidget()
         tsl = QVBoxLayout(t_surf)
         tsl.setContentsMargins(10, 10, 10, 10)
         tsl.setSpacing(8)
-
         lst = QListWidget()
-        lst.setMaximumHeight(110)
+        lst.setObjectName("BorderedList")
+        lst.setMaximumHeight(112)
         for item_txt in ("Cut Outlines (Vector)", "Engrave Artwork (Raster)", "Registration Marks", "Background Matte"):
             lst.addItem(item_txt)
         lst.setCurrentRow(0)
         tsl.addWidget(lst)
 
         badges = QHBoxLayout()
-        for obj, label in (("Success", "Saved"), ("Warning", "Open Path"), ("Error", "Overlap"), ("AccentBadge", "Pro 2.1")):
+        for obj, label in (("Success", "Saved"), ("Warning", "Open Path"), ("Error", "Overlap"), ("AccentBadge", "Studio V2")):
             l = QLabel(label)
             l.setObjectName(obj)
             badges.addWidget(l)
@@ -906,28 +925,23 @@ class ThemeStudioDialog(QDialog):
         sblay.addWidget(ptabs, 1)
         lay.addWidget(self.preview_sandbox, 1)
 
-        # Live WCAG Contrast Audit Bar
-        audit = QFrame()
-        audit.setObjectName("SurfaceSubtle")
-        alay = QVBoxLayout(audit)
-        alay.setContentsMargins(10, 8, 10, 8)
-        alay.setSpacing(4)
-        alay.addWidget(section_title("Contrast & Readability Audit"))
+        # Clean open WCAG Contrast Audit footer
+        lay.addWidget(section_title("Contrast & Readability Audit"))
         self.lbl_contrast = QLabel("")
         self.lbl_contrast.setObjectName("NumericValue")
         self.lbl_contrast.setWordWrap(True)
-        alay.addWidget(self.lbl_contrast)
-        lay.addWidget(audit)
+        lay.addWidget(self.lbl_contrast)
         return panel
 
-    # ------------------------------------------------------------------
-    # Gallery & Selection Logic
     # ------------------------------------------------------------------
     def _populate_theme_gallery(self, *_args) -> None:
         while self._gallery_layout.count() > 1:
             it = self._gallery_layout.takeAt(0)
-            if it.widget():
-                it.widget().deleteLater()
+            w = it.widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
         self._theme_cards.clear()
 
         q = self.search.text().strip().lower()
@@ -964,6 +978,9 @@ class ThemeStudioDialog(QDialog):
             ed.setText(val.upper())
 
         self.inspector.setColor(getattr(d, self._selected_color_field), emit=False)
+        self.seg_panel_style.setValue(d.panel_style)
+        self.seg_tb_style.setValue(d.toolbar_style)
+        self._set_combo(self.cmb_canvas_style, d.canvas_style)
         self.sw_grad.setChecked(d.gradient_enabled)
         self.sl_gangle.setValue(d.gradient_angle)
         self.sw_glow.setChecked(d.ambient_glow)
@@ -980,9 +997,12 @@ class ThemeStudioDialog(QDialog):
         self.sl_pspacing.setValue(d.panel_spacing)
         self.sl_btnh.setValue(d.button_height)
         self.sl_iconsz.setValue(d.icon_size)
+        self.sl_icon_stroke.setValue(d.icon_stroke)
 
         if d.font_family:
             self.font_combo.setCurrentFont(QFont(d.font_family))
+        if d.heading_font:
+            self.heading_font_combo.setCurrentFont(QFont(d.heading_font))
         self.sl_fontsize.setValue(d.font_size)
         self._set_combo(self.cmb_weight, d.font_weight)
         self.sw_anim.setChecked(d.animations_enabled)
@@ -997,23 +1017,15 @@ class ThemeStudioDialog(QDialog):
         if idx >= 0:
             cmb.setCurrentIndex(idx)
 
-    # ------------------------------------------------------------------
-    # Editing Handlers
-    # ------------------------------------------------------------------
     def _update_field(self, field_name: str, value) -> None:
         if self._syncing:
             return
         self._draft = replace(self._draft, **{field_name: value})
         if field_name == "accent":
             hover = theme.lighten(value, 0.14) if self._draft.dark else theme.darken(value, 0.12)
-            self._draft = replace(
-                self._draft,
-                accent_hover=hover,
-                accent_text=theme.best_contrast_text(value),
-            )
+            self._draft = replace(self._draft, accent_hover=hover, accent_text=theme.best_contrast_text(value))
         if field_name in ("window", "panel"):
-            is_dark = theme.relative_luminance(self._draft.window) < 0.35
-            self._draft = replace(self._draft, dark=is_dark)
+            self._draft = replace(self._draft, dark=theme.relative_luminance(self._draft.window) < 0.35)
         self._sync_swatch_visuals()
         self._schedule_preview()
 
@@ -1033,9 +1045,8 @@ class ThemeStudioDialog(QDialog):
         self.inspector.setColor(getattr(self._draft, field_name), emit=False)
 
     def _on_inspector_color(self, hex_col: str) -> None:
-        if self._syncing:
-            return
-        self._update_field(self._selected_color_field, hex_col)
+        if not self._syncing:
+            self._update_field(self._selected_color_field, hex_col)
 
     def _on_token_hex_typed(self, field_name: str, ed: QLineEdit) -> None:
         txt = ed.text().strip()
@@ -1061,18 +1072,14 @@ class ThemeStudioDialog(QDialog):
         self._update_field(self._selected_color_field, default_val)
         self.inspector.setColor(default_val, emit=False)
 
-    def _reset_font_family(self) -> None:
-        self._update_field("font_family", "")
-
     def _reset_entire_theme(self) -> None:
         self._draft = self._base_spec
         self._load_draft_into_controls()
         self._schedule_preview()
 
     def _on_name_edited(self, text: str) -> None:
-        if self._syncing:
-            return
-        self._draft = replace(self._draft, name=text.strip() or "Custom Theme")
+        if not self._syncing:
+            self._draft = replace(self._draft, name=text.strip() or "Custom Theme")
 
     def _on_live_toggled(self, on: bool) -> None:
         if on:
@@ -1080,18 +1087,13 @@ class ThemeStudioDialog(QDialog):
         elif self._on_live_preview:
             self._on_live_preview(self._original_spec)
 
-    # ------------------------------------------------------------------
-    # Actions: System, Randomize, Save, Duplicate, Delete, Import/Export
-    # ------------------------------------------------------------------
     def _apply_system_theme(self) -> None:
         p = preferences.current()
         key = theme.resolve_theme_key("system", system_dark_key=p.system_dark_theme, system_light_key=p.system_light_theme)
-        spec = theme.manager().get(key)
-        self._select_preset(spec)
+        self._select_preset(theme.manager().get(key))
 
     def _randomize_theme(self) -> None:
-        mode = self.cmb_rand_mode.currentData()
-        spec = theme.generate_random_theme(mode=mode)
+        spec = theme.generate_random_theme(mode=self.cmb_rand_mode.currentData())
         self._base_spec = spec
         self._draft = spec
         self._load_draft_into_controls()
@@ -1121,7 +1123,7 @@ class ThemeStudioDialog(QDialog):
 
     def _delete_current(self) -> None:
         if self._draft.builtin:
-            QMessageBox.information(self, "Built-in Theme", "Built-in studio themes cannot be deleted. Duplicate it to make a custom editable copy.")
+            QMessageBox.information(self, "Built-in Theme", "Built-in themes cannot be deleted. Duplicate it to create an editable copy.")
             return
         res = QMessageBox.question(
             self,
@@ -1153,9 +1155,6 @@ class ThemeStudioDialog(QDialog):
             except Exception as exc:
                 QMessageBox.critical(self, "Import Failed", f"Could not load theme file:\n{exc}")
 
-    # ------------------------------------------------------------------
-    # Live Preview Rendering & Contrast Audit
-    # ------------------------------------------------------------------
     def _schedule_preview(self) -> None:
         self._preview_timer.start()
 
@@ -1165,11 +1164,9 @@ class ThemeStudioDialog(QDialog):
         self.mini_studio.set_spec(d)
         self.lbl_dark_badge.setText("Dark Theme" if d.dark else "Light Theme")
 
-        # Style the live preview sandbox directly with the draft tokens!
         self.preview_sandbox.setPalette(theme.build_qpalette(d))
         self.preview_sandbox.setStyleSheet(theme.build_stylesheet(d))
 
-        # Contrast audit
         c_main = theme.contrast_ratio(d.text, d.panel)
         c_dim = theme.contrast_ratio(d.text_dim, d.panel)
         c_acc = theme.contrast_ratio(d.accent_text, d.accent)
@@ -1189,14 +1186,12 @@ class ThemeStudioDialog(QDialog):
             f"Accent Button:  {c_acc:4.1f}:1 ({_grade(c_acc)})"
         )
 
-        # Optionally live-apply to the main studio window behind Theme Studio
         if self.sw_live.isChecked():
             if self._on_live_preview:
                 self._on_live_preview(d)
             self.liveThemeChanged.emit(d)
 
     def _accept_and_apply(self) -> None:
-        # If user modified a built-in theme, auto-save as custom copy OR apply customized spec
         if self._draft.builtin and self._draft != theme.BUILTIN_THEMES.get(self._draft.key):
             custom_name = self._draft.name
             if custom_name == self._base_spec.name:
@@ -1210,7 +1205,6 @@ class ThemeStudioDialog(QDialog):
         self.accept()
 
     def reject(self) -> None:
-        # Revert live preview cleanly when cancelled!
         if not self._accepted and self._on_live_preview:
             self._on_live_preview(self._original_spec)
         super().reject()

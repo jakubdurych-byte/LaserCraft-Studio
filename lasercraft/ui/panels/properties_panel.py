@@ -1,4 +1,4 @@
-"""Context-sensitive Properties inspector for Vector Shapes & Raster Layers."""
+"""Context-sensitive Properties inspector V2 for Vector Shapes & Document Info."""
 
 from __future__ import annotations
 
@@ -14,10 +14,10 @@ from PyQt6.QtWidgets import (
 )
 
 from lasercraft.core.controller import DocumentController
-from lasercraft.core.document import RasterLayer, VectorLayer
+from lasercraft.core.document import VectorLayer
 from lasercraft.ui.canvas import StudioCanvas
 from lasercraft.ui.widgets.common import ColorButton, PanelPage, SliderRow, button, hbox, hint, tool_button
-from lasercraft.vector.model import Gradient, GradientStop, GroupShape, Shape, TextShape
+from lasercraft.vector.model import Gradient, GradientStop, GroupShape, TextShape
 
 
 class PropertiesPanel(PanelPage):
@@ -27,21 +27,34 @@ class PropertiesPanel(PanelPage):
         self.ctrl: DocumentController | None = None
         self._syncing = False
 
-        # Document Info
+        # Document Overview (clean tabular metadata)
         self.sec_doc = self.section("Document", True)
-        self.lbl_doc = hint("No document open.")
+        self.lbl_doc_name = QLabel("No document open")
+        self.lbl_doc_name.setObjectName("SubHeading")
+        self.lbl_doc = QLabel("Open or create a canvas to inspect properties.")
+        self.lbl_doc.setObjectName("NumericValue")
+        self.lbl_doc.setWordWrap(True)
+        self.sec_doc.addWidget(self.lbl_doc_name)
         self.sec_doc.addWidget(self.lbl_doc)
 
-        # Vector Appearance
-        self.sec_vec = self.section("Vector Style", True)
-        self.fill_btn = ColorButton("#3d8bfd", allow_none=True)
+        # Compact Vector Appearance (Fill & Stroke side-by-side)
+        self.sec_vec = self.section("Appearance", True)
+        self.fill_btn = ColorButton("#7c5cff", allow_none=True)
         self.fill_btn.colorChanged.connect(self._on_fill_changed)
         self.stroke_btn = ColorButton("#000000", allow_none=True)
         self.stroke_btn.colorChanged.connect(self._on_stroke_changed)
-        self.btn_grad = button("Linear Gradient", "gradient", self._apply_gradient)
-        self.sec_vec.addRow("Fill", self.fill_btn)
-        self.sec_vec.addWidget(self.btn_grad)
-        self.sec_vec.addRow("Stroke", self.stroke_btn)
+        self.btn_grad = tool_button("gradient", "Apply Linear Gradient Fill", self._apply_gradient, size=15)
+
+        fs_row = QHBoxLayout()
+        fs_row.setSpacing(8)
+        fs_row.addWidget(QLabel("Fill"))
+        fs_row.addWidget(self.fill_btn)
+        fs_row.addWidget(self.btn_grad)
+        fs_row.addSpacing(8)
+        fs_row.addWidget(QLabel("Stroke"))
+        fs_row.addWidget(self.stroke_btn)
+        fs_row.addStretch(1)
+        self.sec_vec.addLayout(fs_row)
 
         self.sp_stroke_w = QDoubleSpinBox()
         self.sp_stroke_w.setRange(0.0, 200.0)
@@ -53,41 +66,45 @@ class PropertiesPanel(PanelPage):
         self.sl_opacity.valueCommitted.connect(self._on_opacity_changed)
         self.sec_vec.addWidget(self.sl_opacity)
 
-        # Vector Arrange, Align, Booleans & Transform
+        # Align, Transform & Boolean Operations
         self.sec_arrange = self.section("Align, Transform & Booleans", True)
         align_row = QHBoxLayout()
         align_row.setSpacing(2)
         for ic, tip, mode in (
-            ("align_left", "Align Left", "left"), ("align_hcenter", "Align Center H", "hcenter"),
-            ("align_right", "Align Right", "right"), ("align_top", "Align Top", "top"),
-            ("align_vcenter", "Align Center V", "vcenter"), ("align_bottom", "Align Bottom", "bottom"),
+            ("align_left", "Align Left", "left"),
+            ("align_hcenter", "Align Center H", "hcenter"),
+            ("align_right", "Align Right", "right"),
+            ("align_top", "Align Top", "top"),
+            ("align_vcenter", "Align Center V", "vcenter"),
+            ("align_bottom", "Align Bottom", "bottom"),
         ):
-            align_row.addWidget(tool_button(ic, tip, lambda m=mode: self._align(m), size=16))
+            align_row.addWidget(tool_button(ic, tip, lambda m=mode: self._align(m), size=15))
         align_row.addStretch(1)
         self.sec_arrange.addLayout(align_row)
 
         dist_row = QHBoxLayout()
         dist_row.setSpacing(2)
-        dist_row.addWidget(tool_button("distribute_h", "Distribute Horizontally", lambda: self._distribute("h"), size=16))
-        dist_row.addWidget(tool_button("distribute_v", "Distribute Vertically", lambda: self._distribute("v"), size=16))
-        dist_row.addWidget(tool_button("flip_h", "Mirror Horizontally", lambda: self._mirror(True), size=16))
-        dist_row.addWidget(tool_button("flip_v", "Mirror Vertically", lambda: self._mirror(False), size=16))
-        dist_row.addWidget(tool_button("rotate_cw", "Rotate 90° CW", lambda: self._rotate(90), size=16))
-        dist_row.addWidget(tool_button("duplicate", "Duplicate Selected", self._duplicate_shapes, size=16))
-        dist_row.addWidget(tool_button("group", "Group Shapes", self._group_shapes, size=16))
-        dist_row.addWidget(tool_button("ungroup", "Ungroup Shapes", self._ungroup_shapes, size=16))
+        dist_row.addWidget(tool_button("distribute_h", "Distribute Horizontally", lambda: self._distribute("h"), size=15))
+        dist_row.addWidget(tool_button("distribute_v", "Distribute Vertically", lambda: self._distribute("v"), size=15))
+        dist_row.addWidget(tool_button("flip_h", "Mirror Horizontally", lambda: self._mirror(True), size=15))
+        dist_row.addWidget(tool_button("flip_v", "Mirror Vertically", lambda: self._mirror(False), size=15))
+        dist_row.addWidget(tool_button("rotate_cw", "Rotate 90° CW", lambda: self._rotate(90), size=15))
+        dist_row.addWidget(tool_button("duplicate", "Duplicate Selected", self._duplicate_shapes, size=15))
+        dist_row.addWidget(tool_button("group", "Group Shapes", self._group_shapes, size=15))
+        dist_row.addWidget(tool_button("ungroup", "Ungroup Shapes", self._ungroup_shapes, size=15))
         dist_row.addStretch(1)
         self.sec_arrange.addLayout(dist_row)
 
         bool_grid = QGridLayout()
+        bool_grid.setSpacing(5)
         for idx, (lbl, op) in enumerate((("Union", "union"), ("Subtract", "subtract"), ("Intersect", "intersect"), ("XOR", "xor"))):
             bool_grid.addWidget(button(lbl, on_click=lambda o=op: self._boolean(o)), idx // 2, idx % 2)
         self.sec_arrange.addLayout(bool_grid)
 
-        self.sec_arrange.addWidget(button("Simplify Selected Paths", "path_cleanup", self._simplify_selected))
+        self.sec_arrange.addWidget(button("Simplify Selected Paths", "path_cleanup", self._simplify_selected, tertiary=True))
 
-        # Text Properties
-        self.sec_text = self.section("Text Properties", False)
+        # Typography Properties
+        self.sec_text = self.section("Typography", False)
         self.ed_text = QLineEdit()
         self.ed_text.editingFinished.connect(self._on_text_changed)
         self.font_combo = QFontComboBox()
@@ -95,6 +112,7 @@ class PropertiesPanel(PanelPage):
         self.sp_font_size = QDoubleSpinBox()
         self.sp_font_size.setRange(6, 500)
         self.sp_font_size.setValue(48)
+        self.sp_font_size.setSuffix(" pt")
         self.sp_font_size.valueChanged.connect(self._on_text_changed)
         self.chk_bold = QCheckBox("Bold")
         self.chk_bold.toggled.connect(self._on_text_changed)
@@ -104,6 +122,10 @@ class PropertiesPanel(PanelPage):
         self.sec_text.addRow("Font", self.font_combo)
         self.sec_text.addRow("Size", self.sp_font_size)
         self.sec_text.addLayout(hbox(self.chk_bold, self.chk_italic, stretch_last=True))
+
+        # Contextual empty hint when doc open but no vector shape selected
+        self.sec_hint = self.section("Selection", True)
+        self.sec_hint.addWidget(hint("Click any vector shape on the canvas to edit its fill, stroke, alignment, or booleans."))
 
         self.canvas.selectionShapesChanged.connect(self.refresh)
         self.refresh()
@@ -122,22 +144,26 @@ class PropertiesPanel(PanelPage):
     def refresh(self, *_args) -> None:
         self._syncing = True
         if not self.ctrl:
-            self.lbl_doc.setText("No document open.")
+            self.lbl_doc_name.setText("No document open")
+            self.lbl_doc.setText("Open or create a canvas to inspect properties.")
             self.sec_vec.setVisible(False)
             self.sec_arrange.setVisible(False)
             self.sec_text.setVisible(False)
+            self.sec_hint.setVisible(False)
             self._syncing = False
             return
 
         doc = self.ctrl.doc
         lyr = doc.active_layer
-        lyr_info = f"Active: {lyr.name} ({lyr.kind})" if lyr else "No active layer"
-        self.lbl_doc.setText(f"{doc.name}\n{doc.width} × {doc.height} px  •  {int(doc.dpi)} DPI\n{lyr_info}")
+        lyr_info = f"{lyr.name} ({lyr.kind})" if lyr else "None"
+        self.lbl_doc_name.setText(doc.name)
+        self.lbl_doc.setText(f"{doc.width} × {doc.height} px  ·  {int(doc.dpi)} DPI\nActive Layer: {lyr_info}")
 
         shapes = self.canvas.selected_shapes()
         has_vec = bool(shapes)
         self.sec_vec.setVisible(has_vec)
         self.sec_arrange.setVisible(has_vec)
+        self.sec_hint.setVisible(not has_vec)
         if shapes:
             s = shapes[0]
             self.fill_btn.setColor(s.style.fill if isinstance(s.style.fill, str) else None)
@@ -176,7 +202,7 @@ class PropertiesPanel(PanelPage):
             return
         with self.ctrl.edit("Apply Gradient Fill", structure=False):
             for s in self.canvas.selected_shapes():
-                c1 = s.style.fill if isinstance(s.style.fill, str) else "#3d8bfd"
+                c1 = s.style.fill if isinstance(s.style.fill, str) else "#3b82f6"
                 s.style.fill = Gradient(kind="linear", stops=[GradientStop(0.0, c1), GradientStop(1.0, "#1e293b")])
 
     def _on_stroke_w_changed(self, w: float) -> None:

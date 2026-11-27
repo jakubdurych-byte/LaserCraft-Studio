@@ -51,7 +51,7 @@ class TracePanel(PanelPage):
         self.chk_curves.setChecked(True)
         self.chk_invert = QCheckBox("Invert Trace (Light Areas)")
         self.chk_rmbg = QCheckBox("Remove Background Before Tracing")
-        self.chk_cleanup = QCheckBox("Auto Path Cleanup & Optimization")
+        self.chk_cleanup = QCheckBox("Auto Path Cleanup && Optimization")
         self.chk_cleanup.setChecked(True)
         for w in (self.chk_curves, self.chk_invert, self.chk_rmbg, self.chk_cleanup):
             s_mode.addWidget(w)

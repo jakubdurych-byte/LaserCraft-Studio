@@ -58,7 +58,7 @@ class EnhancePanel(PanelPage):
         self.sl_denoise = SliderRow("Noise Reduction", 0, 100, 20)
         self.sl_detail = SliderRow("Detail Enhancement", 0, 100, 30)
         self.sl_deblur = SliderRow("Deblur", 0, 100, 0)
-        self.chk_restore = QCheckBox("Auto Tone & Restoration")
+        self.chk_restore = QCheckBox("Auto Tone && Restoration")
         for w in (self.sl_sharp, self.sl_denoise, self.sl_detail, self.sl_deblur, self.chk_restore):
             s_up.addWidget(w)
 

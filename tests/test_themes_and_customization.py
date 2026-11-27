@@ -167,4 +167,31 @@ def test_main_window_every_theme_workspaces_toolbar_and_dialogs(qtbot, isolated_
     prefs_dlg.accept()
     assert preferences.current().high_contrast_focus is True
 
+    # V2 Redesign checks: new workflows, workspace personalities, Theme Mixer, Inspector filter & Command Palette
+    for wf in ("home", "design", "cutout", "vector", "trace", "laser", "enhance", "convert", "batch"):
+        win.switch_workspace(wf)
+    for preset_key in ("creative", "minimal", "photo", "vector", "laser", "compact"):
+        win.apply_workspace_preset(preset_key)
+
+    mixed = theme.mix_themes(
+        theme.BUILTIN_THEMES["midnight_studio"],
+        palette_from=theme.BUILTIN_THEMES["laser_forge"],
+        atmosphere_from=theme.BUILTIN_THEMES["aurora"],
+        geometry_from=theme.BUILTIN_THEMES["obsidian"],
+    )
+    assert mixed.accent == theme.BUILTIN_THEMES["laser_forge"].accent
+    assert mixed.corner_radius == theme.BUILTIN_THEMES["obsidian"].corner_radius
+    assert mixed.panel_style == theme.BUILTIN_THEMES["aurora"].panel_style
+
+    win.inspector.search_field.setText("opacity")
+    win.inspector.search_field.setText("")
+
+    from lasercraft.ui.command_palette import CommandItem, CommandPaletteDialog
+
+    pal_dlg = CommandPaletteDialog([CommandItem("Laser Cut Workshop", "Workflow", "ws_laser", lambda: None)], parent=win)
+    qtbot.addWidget(pal_dlg)
+    pal_dlg.input.setText("laser")
+    assert len(pal_dlg._filtered) == 1
+    pal_dlg.reject()
+
     win.close()

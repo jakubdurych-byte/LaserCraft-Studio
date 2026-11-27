@@ -1,16 +1,15 @@
-"""Reusable design-system widgets used across LaserCraft Studio for visual consistency."""
+"""Reusable design-system V2 widgets used across LaserCraft Studio."""
 
 from __future__ import annotations
 
 from typing import Any, Callable
 
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QConicalGradient, QImage, QLinearGradient, QPainter, QPen, QPixmap
+from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPen
 from PyQt6.QtWidgets import (
     QButtonGroup,
     QColorDialog,
     QComboBox,
-    QDialog,
     QDoubleSpinBox,
     QFrame,
     QHBoxLayout,
@@ -28,13 +27,17 @@ from PyQt6.QtWidgets import (
 
 from .. import animations, icons, theme
 
-# Re-export animated building blocks so panels automatically inherit smooth behavior
 ToggleSwitch = animations.ToggleSwitch
 CollapsibleSection = animations.AnimatedCollapsibleSection
 
 
-class SegmentedControl(QWidget):
-    """Horizontal pill segmented selector for mutually exclusive choices."""
+def escape_amp(text: str) -> str:
+    """Safely escape single '&' to '&&' for Qt widgets so ampersands never vanish."""
+    return text.replace("&&", "\x00").replace("&", "&&").replace("\x00", "&&")
+
+
+class SegmentedControl(QFrame):
+    """Unified recessed segmented selector track for mutually exclusive choices."""
 
     valueChanged = pyqtSignal(object)
 
@@ -45,15 +48,16 @@ class SegmentedControl(QWidget):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
+        self.setObjectName("SegmentedTrack")
         self._group = QButtonGroup(self)
         self._group.setExclusive(True)
         self._buttons: list[tuple[QPushButton, Any]] = []
 
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(4)
+        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setSpacing(2)
         for label, data in options:
-            b = QPushButton(label)
+            b = QPushButton(escape_amp(label))
             b.setObjectName("PillToggle")
             b.setCheckable(True)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -81,7 +85,7 @@ class SegmentedControl(QWidget):
 
 
 class SearchField(QWidget):
-    """Clean search input with embedded search icon and clear button."""
+    """Clean search input with embedded leading search icon and instant clear button."""
 
     textChanged = pyqtSignal(str)
 
@@ -89,11 +93,12 @@ class SearchField(QWidget):
         super().__init__(parent)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(4)
+        lay.setSpacing(0)
 
         self.edit = QLineEdit()
         self.edit.setPlaceholderText(placeholder)
         self.edit.setClearButtonEnabled(True)
+        self.edit.addAction(icons.icon("search"), QLineEdit.ActionPosition.LeadingPosition)
         self.edit.textChanged.connect(self.textChanged.emit)
         lay.addWidget(self.edit, 1)
 
@@ -105,7 +110,7 @@ class SearchField(QWidget):
 
 
 class SliderRow(QWidget):
-    """Label + slider + numeric field + optional double-click reset."""
+    """Compact precision slider row with tabular numeric readout and double-click reset."""
 
     valueChanged = pyqtSignal(float)
     valueCommitted = pyqtSignal(float)
@@ -126,13 +131,16 @@ class SliderRow(QWidget):
         super().__init__(parent)
         self._scale = 10**decimals
         self._default = value
+        self._search_text = label.lower()
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 2, 0, 3)
+        lay.setContentsMargins(0, 1, 0, 2)
         lay.setSpacing(3)
 
         top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(6)
         self.label = QLabel(label)
+        self.label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         top.addWidget(self.label, 1)
 
         self.spin = QDoubleSpinBox()
@@ -140,7 +148,7 @@ class SliderRow(QWidget):
         self.spin.setRange(minimum, maximum)
         self.spin.setSingleStep(step or (1.0 / self._scale if decimals else 1.0))
         self.spin.setSuffix(suffix)
-        self.spin.setFixedWidth(68)
+        self.spin.setFixedWidth(74)
         self.spin.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
         self.spin.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.spin.setKeyboardTracking(False)
@@ -151,8 +159,8 @@ class SliderRow(QWidget):
             self.btn_reset = QToolButton()
             self.btn_reset.setObjectName("Flat")
             self.btn_reset.setIcon(icons.icon("reset"))
-            self.btn_reset.setIconSize(QSize(13, 13))
-            self.btn_reset.setFixedSize(22, 22)
+            self.btn_reset.setIconSize(QSize(12, 12))
+            self.btn_reset.setFixedSize(20, 20)
             self.btn_reset.setToolTip(f"Reset {label} to default")
             self.btn_reset.clicked.connect(self._reset_and_commit)
             top.addWidget(self.btn_reset)
@@ -160,10 +168,13 @@ class SliderRow(QWidget):
         lay.addLayout(top)
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(int(round(minimum * self._scale)), int(round(maximum * self._scale)))
+        self.slider.setFixedHeight(16)
         lay.addWidget(self.slider)
 
         if tooltip:
             self.setToolTip(tooltip)
+        else:
+            self.setToolTip(f"{label} — double-click to reset")
 
         self.slider.valueChanged.connect(self._on_slider)
         self.slider.sliderReleased.connect(lambda: self.valueCommitted.emit(self.value()))
@@ -219,11 +230,11 @@ class SliderRow(QWidget):
 class _SVSquare(QWidget):
     """Interactive 2D Saturation/Value color square."""
 
-    svChanged = pyqtSignal(float, float)  # s (0..100), v (0..100)
+    svChanged = pyqtSignal(float, float)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setMinimumSize(170, 128)
+        self.setMinimumSize(170, 124)
         self.setCursor(Qt.CursorShape.CrossCursor)
         self._h = 260.0
         self._s = 65.0
@@ -259,7 +270,6 @@ class _SVSquare(QWidget):
         rect = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
         r = max(4, min(8, theme.current().corner_radius))
 
-        # Horizontal: white -> pure hue
         pure = QColor.fromHsvF((self._h % 360.0) / 360.0, 1.0, 1.0)
         g_sat = QLinearGradient(rect.left(), 0, rect.right(), 0)
         g_sat.setColorAt(0.0, QColor(255, 255, 255))
@@ -268,25 +278,22 @@ class _SVSquare(QWidget):
         painter.setBrush(g_sat)
         painter.drawRoundedRect(rect, r, r)
 
-        # Vertical: transparent -> black
         g_val = QLinearGradient(0, rect.top(), 0, rect.bottom())
         g_val.setColorAt(0.0, QColor(0, 0, 0, 0))
         g_val.setColorAt(1.0, QColor(0, 0, 0, 255))
         painter.setBrush(g_val)
         painter.drawRoundedRect(rect, r, r)
 
-        # Border
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(QColor(theme.current().border_strong), 1.0))
         painter.drawRoundedRect(rect, r, r)
 
-        # Reticle
         cx = (self._s / 100.0) * (self.width() - 1.0)
         cy = (1.0 - self._v / 100.0) * (self.height() - 1.0)
         painter.setPen(QPen(QColor("#000000"), 2.5))
-        painter.drawEllipse(QPointF(cx, cy), 6.0, 6.0)
+        painter.drawEllipse(QPointF(cx, cy), 5.5, 5.5)
         painter.setPen(QPen(QColor("#ffffff"), 1.6))
-        painter.drawEllipse(QPointF(cx, cy), 6.0, 6.0)
+        painter.drawEllipse(QPointF(cx, cy), 5.5, 5.5)
         painter.end()
 
 
@@ -346,14 +353,14 @@ class ColorInspectorWidget(QWidget):
 
     colorChanged = pyqtSignal(str)
 
-    def __init__(self, color: str = "#8b5cf6", parent: QWidget | None = None) -> None:
+    def __init__(self, color: str = "#7c5cff", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._syncing = False
-        self._hex = theme.sanitize_hex(color, "#8b5cf6")
+        self._hex = theme.sanitize_hex(color, "#7c5cff")
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(8)
+        lay.setSpacing(7)
 
         self.sv = _SVSquare()
         self.sv.svChanged.connect(self._on_sv)
@@ -363,20 +370,20 @@ class ColorInspectorWidget(QWidget):
         self.hue.hueChanged.connect(self._on_hue)
         lay.addWidget(self.hue)
 
-        # HEX + Preview swatch row
         hex_row = QHBoxLayout()
         hex_row.setSpacing(6)
         self.swatch = QFrame()
-        self.swatch.setFixedSize(44, 26)
+        self.swatch.setFixedSize(40, 24)
         hex_row.addWidget(self.swatch)
-        hex_row.addWidget(QLabel("HEX"))
+        lbl_h = QLabel("HEX")
+        lbl_h.setObjectName("Hint")
+        hex_row.addWidget(lbl_h)
         self.ed_hex = QLineEdit()
         self.ed_hex.setMaxLength(7)
         self.ed_hex.editingFinished.connect(self._on_hex_edited)
         hex_row.addWidget(self.ed_hex, 1)
         lay.addLayout(hex_row)
 
-        # RGB row
         rgb_row = QHBoxLayout()
         rgb_row.setSpacing(4)
         self.sp_r, self.sp_g, self.sp_b = QSpinBox(), QSpinBox(), QSpinBox()
@@ -391,7 +398,6 @@ class ColorInspectorWidget(QWidget):
             rgb_row.addWidget(sp, 1)
         lay.addLayout(rgb_row)
 
-        # HSV row
         hsv_row = QHBoxLayout()
         hsv_row.setSpacing(4)
         self.sp_h, self.sp_s, self.sp_v = QSpinBox(), QSpinBox(), QSpinBox()
@@ -435,14 +441,12 @@ class ColorInspectorWidget(QWidget):
             self.colorChanged.emit(self._hex)
 
     def _on_sv(self, s: float, v: float) -> None:
-        if self._syncing:
-            return
-        self.setColor(theme.hsv_to_hex(self.hue._h, s, v), emit=True)
+        if not self._syncing:
+            self.setColor(theme.hsv_to_hex(self.hue._h, s, v), emit=True)
 
     def _on_hue(self, h: float) -> None:
-        if self._syncing:
-            return
-        self.setColor(theme.hsv_to_hex(h, self.sv._s, self.sv._v), emit=True)
+        if not self._syncing:
+            self.setColor(theme.hsv_to_hex(h, self.sv._s, self.sv._v), emit=True)
 
     def _on_hex_edited(self) -> None:
         if self._syncing:
@@ -456,18 +460,16 @@ class ColorInspectorWidget(QWidget):
             self.ed_hex.setText(self._hex.upper())
 
     def _on_rgb(self) -> None:
-        if self._syncing:
-            return
-        self.setColor(theme.rgb_to_hex(self.sp_r.value(), self.sp_g.value(), self.sp_b.value()), emit=True)
+        if not self._syncing:
+            self.setColor(theme.rgb_to_hex(self.sp_r.value(), self.sp_g.value(), self.sp_b.value()), emit=True)
 
     def _on_hsv_spin(self) -> None:
-        if self._syncing:
-            return
-        self.setColor(theme.hsv_to_hex(self.sp_h.value(), self.sp_s.value(), self.sp_v.value()), emit=True)
+        if not self._syncing:
+            self.setColor(theme.hsv_to_hex(self.sp_h.value(), self.sp_s.value(), self.sp_v.value()), emit=True)
 
 
 class ColorButton(QPushButton):
-    """Swatch button opening a color picker. ``color`` is '#RRGGBB' or None (transparent)."""
+    """Crisp swatch button opening a color picker. ``color`` is '#RRGGBB' or None."""
 
     colorChanged = pyqtSignal(object)
 
@@ -496,7 +498,7 @@ class ColorButton(QPushButton):
 
     def _refresh(self) -> None:
         pal = theme.current()
-        r = max(3, min(8, pal.corner_radius - 2))
+        r = max(3, min(7, pal.corner_radius - 2))
         if self._color is None:
             self.setStyleSheet(
                 f"QPushButton {{ background: qlineargradient(x1:0,y1:1,x2:1,y2:0, stop:0 {pal.field}, stop:0.46 {pal.field},"
@@ -529,7 +531,7 @@ class ColorButton(QPushButton):
 
 
 class PanelPage(QScrollArea):
-    """Vertically scrolling page of animated collapsible sections for docks & side panels."""
+    """Vertically scrolling page of editorial collapsible sections with live property filtering."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -537,10 +539,12 @@ class PanelPage(QScrollArea):
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setFrameShape(QFrame.Shape.NoFrame)
+        self._sections: list[CollapsibleSection] = []
+
         inner = QWidget()
         inner.setObjectName("Panel")
         self.layout_ = QVBoxLayout(inner)
-        self.layout_.setContentsMargins(0, 0, 0, 0)
+        self.layout_.setContentsMargins(0, 0, 0, 8)
         self.layout_.setSpacing(0)
         self.layout_.addStretch(1)
         self.setWidget(inner)
@@ -551,29 +555,55 @@ class PanelPage(QScrollArea):
 
     def section(self, title: str, expanded: bool = True) -> CollapsibleSection:
         sec = CollapsibleSection(title, expanded)
+        self._sections.append(sec)
         self.add(sec)
         return sec
 
+    def apply_search_filter(self, query: str) -> None:
+        """Filter collapsible sections and child controls by keyword (used by Inspector Search)."""
+        q = query.strip().lower()
+        for sec in self._sections:
+            if not q:
+                sec.setVisible(True)
+                continue
+            # Check section title and any child label/button/checkbox text
+            hay = [sec.title.lower()]
+            for lbl in sec.findChildren(QLabel):
+                hay.append(lbl.text().lower())
+            for btn in sec.findChildren(QPushButton):
+                hay.append(btn.text().lower())
+            matched = any(q in h for h in hay)
+            sec.setVisible(matched)
+            if matched and not sec.header.isChecked():
+                sec.set_expanded(True)
 
-def form_row(label: str, widget: QWidget, label_width: int = 92) -> QHBoxLayout:
+
+def form_row(label: str, widget: QWidget, label_width: int = 86) -> QHBoxLayout:
     row = QHBoxLayout()
+    row.setContentsMargins(0, 0, 0, 0)
     row.setSpacing(theme.SPACE_M)
     lbl = QLabel(label)
     lbl.setFixedWidth(label_width)
+    lbl.setObjectName("FormLabel")
     row.addWidget(lbl)
     row.addWidget(widget, 1)
     return row
 
 
-def switch_row(label: str, checked: bool, on_toggle: Callable[[bool], None] | None = None, description: str = "") -> tuple[QWidget, ToggleSwitch]:
-    """Modern preference row with label, optional hint subtitle, and animated ToggleSwitch."""
+def switch_row(
+    label: str,
+    checked: bool,
+    on_toggle: Callable[[bool], None] | None = None,
+    description: str = "",
+) -> tuple[QWidget, ToggleSwitch]:
+    """Clean preference row with label, optional hint subtitle, and animated ToggleSwitch."""
     host = QWidget()
     lay = QHBoxLayout(host)
-    lay.setContentsMargins(0, 3, 0, 3)
-    lay.setSpacing(10)
+    lay.setContentsMargins(0, 4, 0, 4)
+    lay.setSpacing(12)
 
     txt = QVBoxLayout()
-    txt.setSpacing(1)
+    txt.setSpacing(2)
     t = QLabel(label)
     txt.addWidget(t)
     if description:
@@ -601,10 +631,24 @@ def section_title(text: str) -> QLabel:
     return lbl
 
 
+def kbd_badge(text: str) -> QLabel:
+    lbl = QLabel(text)
+    lbl.setObjectName("KbdBadge")
+    return lbl
+
+
 def separator() -> QFrame:
     f = QFrame()
     f.setObjectName("Separator")
     f.setFrameShape(QFrame.Shape.HLine)
+    return f
+
+
+def vdivider(height: int = 18) -> QFrame:
+    f = QFrame()
+    f.setObjectName("VDivider")
+    f.setFrameShape(QFrame.Shape.VLine)
+    f.setFixedHeight(height)
     return f
 
 
@@ -614,8 +658,9 @@ def combo(
     on_change: Callable[[Any], None] | None = None,
     tooltip: str = "",
 ) -> QComboBox:
-    """Combo box from (label, data) pairs."""
     c = QComboBox()
+    c.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+    c.setMinimumContentsLength(10)
     for label, data in items:
         c.addItem(label, data)
     if current is not None:
@@ -640,8 +685,8 @@ def button(
     checkable: bool = False,
     pill: bool = False,
 ) -> QPushButton:
-    """Consistent styled button factory covering Primary, Secondary, Tertiary, Danger & Pill styles."""
-    b = QPushButton(text)
+    """Consistent styled button factory with safe ampersand escaping."""
+    b = QPushButton(escape_amp(text))
     b.setCursor(Qt.CursorShape.PointingHandCursor)
     if icon_name:
         tint = "accent_text" if primary else ("danger" if danger else None)
@@ -668,7 +713,7 @@ def tool_button(
     tooltip: str,
     on_click: Callable | None = None,
     checkable: bool = False,
-    size: int = 18,
+    size: int = 16,
 ) -> QToolButton:
     b = QToolButton()
     b.setIcon(icons.icon(icon_name))
@@ -702,9 +747,10 @@ class EmptyState(QWidget):
     def __init__(self, icon_name: str, title: str, text: str = "", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         lay = QVBoxLayout(self)
+        lay.setSpacing(6)
         lay.addStretch(1)
         ic = QLabel()
-        ic.setPixmap(icons.pixmap(icon_name, 42, theme.current().accent))
+        ic.setPixmap(icons.pixmap(icon_name, 36, theme.current().text_faint))
         ic.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(ic)
         t = QLabel(title)

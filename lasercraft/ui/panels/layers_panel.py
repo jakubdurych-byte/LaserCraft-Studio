@@ -1,4 +1,4 @@
-"""Layers panel: manage raster, vector, and group layers (visibility, lock, opacity, blend, reorder, group)."""
+"""Layers panel V2: clean proportions, unclipped layer names & tactile layer actions."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
+    QHeaderView,
     QInputDialog,
     QLabel,
     QSlider,
@@ -17,8 +18,8 @@ from PyQt6.QtWidgets import (
 
 from lasercraft.core.controller import DocumentController
 from lasercraft.core.document import BLEND_MODES, GroupLayer, Layer, RasterLayer, VectorLayer
-from lasercraft.ui import icons, theme
-from lasercraft.ui.widgets.common import combo, tool_button
+from lasercraft.ui import icons
+from lasercraft.ui.widgets.common import combo, separator, tool_button
 
 
 class LayersPanel(QWidget):
@@ -28,53 +29,65 @@ class LayersPanel(QWidget):
         self._syncing = False
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(8, 8, 8, 8)
-        lay.setSpacing(8)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(6)
 
-        # Blend mode + Opacity bar
+        # Blend Mode + Compact Opacity Row
         top = QHBoxLayout()
         top.setSpacing(6)
         self.blend_combo = combo([(m.replace("_", " ").title(), m) for m in BLEND_MODES], "normal", self._on_blend_changed)
         top.addWidget(self.blend_combo, 1)
-        top.addWidget(QLabel("Opacity:"))
+
         self.opacity_slider = QSlider(Qt.Orientation.Horizontal)
         self.opacity_slider.setRange(0, 100)
         self.opacity_slider.setValue(100)
-        self.opacity_slider.setFixedWidth(72)
+        self.opacity_slider.setFixedWidth(64)
+        self.opacity_slider.setToolTip("Active Layer Opacity")
         self.opacity_slider.valueChanged.connect(self._on_opacity_preview)
         self.opacity_slider.sliderReleased.connect(self._on_opacity_commit)
         top.addWidget(self.opacity_slider)
+
         self.lbl_opacity = QLabel("100%")
         self.lbl_opacity.setObjectName("NumericValue")
-        self.lbl_opacity.setFixedWidth(38)
+        self.lbl_opacity.setFixedWidth(34)
+        self.lbl_opacity.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         top.addWidget(self.lbl_opacity)
         lay.addLayout(top)
 
-        # Layer tree (top-to-bottom visual order = reversed document order)
+        # Layer tree with elastic name column + crisp fixed icon columns (NEVER squished!)
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
         self.tree.setColumnCount(3)
+        self.tree.setRootIsDecorated(True)
+        self.tree.setIndentation(14)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.tree.setColumnWidth(0, 160)
-        self.tree.setColumnWidth(1, 24)
-        self.tree.setColumnWidth(2, 24)
+        hdr = self.tree.header()
+        hdr.setStretchLastSection(False)
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        self.tree.setColumnWidth(1, 26)
+        self.tree.setColumnWidth(2, 26)
         self.tree.itemSelectionChanged.connect(self._on_selection_changed)
         self.tree.itemClicked.connect(self._on_item_clicked)
         self.tree.itemDoubleClicked.connect(self._on_rename)
         lay.addWidget(self.tree, 1)
 
-        # Action toolbar
+        lay.addWidget(separator())
+
+        # Clean Footer Action Bar
         bar = QHBoxLayout()
+        bar.setContentsMargins(0, 2, 0, 0)
         bar.setSpacing(2)
-        bar.addWidget(tool_button("layer_raster", "New Raster Layer", self._add_raster))
-        bar.addWidget(tool_button("layer_vector", "New Vector Layer", self._add_vector))
-        bar.addWidget(tool_button("group", "Group Selected Layers", self._group_selected))
-        bar.addWidget(tool_button("ungroup", "Ungroup Active Group", self._ungroup_active))
-        bar.addWidget(tool_button("duplicate", "Duplicate Layer", self._duplicate))
-        bar.addWidget(tool_button("arrange_up", "Move Layer Up", lambda: self._move(1)))
-        bar.addWidget(tool_button("arrange_down", "Move Layer Down", lambda: self._move(-1)))
+        bar.addWidget(tool_button("layer_raster", "New Raster Layer", self._add_raster, size=15))
+        bar.addWidget(tool_button("layer_vector", "New Vector Layer", self._add_vector, size=15))
+        bar.addWidget(tool_button("group", "Group Selected Layers", self._group_selected, size=15))
+        bar.addWidget(tool_button("ungroup", "Ungroup Active Group", self._ungroup_active, size=15))
+        bar.addWidget(tool_button("duplicate", "Duplicate Layer", self._duplicate, size=15))
+        bar.addWidget(tool_button("arrange_up", "Move Layer Up", lambda: self._move(1), size=15))
+        bar.addWidget(tool_button("arrange_down", "Move Layer Down", lambda: self._move(-1), size=15))
         bar.addStretch(1)
-        bar.addWidget(tool_button("trash", "Delete Layer", self._delete))
+        bar.addWidget(tool_button("trash", "Delete Layer", self._delete, size=15))
         lay.addLayout(bar)
 
     def set_controller(self, ctrl: DocumentController | None) -> None:
@@ -135,14 +148,12 @@ class LayersPanel(QWidget):
             return
         cur = self.tree.currentItem()
         if cur:
-            lid = cur.data(0, Qt.ItemDataRole.UserRole)
-            self.ctrl.set_active(lid)
+            self.ctrl.set_active(cur.data(0, Qt.ItemDataRole.UserRole))
 
     def _on_item_clicked(self, item: QTreeWidgetItem, col: int) -> None:
         if not self.ctrl:
             return
-        lid = item.data(0, Qt.ItemDataRole.UserRole)
-        lyr = self.ctrl.doc.get(lid)
+        lyr = self.ctrl.doc.get(item.data(0, Qt.ItemDataRole.UserRole))
         if not lyr:
             return
         if col == 1:
@@ -155,8 +166,7 @@ class LayersPanel(QWidget):
     def _on_rename(self, item: QTreeWidgetItem, col: int) -> None:
         if not self.ctrl or col != 0:
             return
-        lid = item.data(0, Qt.ItemDataRole.UserRole)
-        lyr = self.ctrl.doc.get(lid)
+        lyr = self.ctrl.doc.get(item.data(0, Qt.ItemDataRole.UserRole))
         if not lyr:
             return
         name, ok = QInputDialog.getText(self, "Rename Layer", "Layer Name:", text=lyr.name)

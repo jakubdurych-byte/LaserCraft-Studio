@@ -1,11 +1,11 @@
-"""Laser Cutting & Engraving preparation, validation, optimization & export panel."""
+"""Laser Cutting & Engraving preparation, validation, optimization & export panel (V2)."""
 
 from __future__ import annotations
 
-from PyQt6.QtWidgets import QCheckBox, QFileDialog, QListWidget, QListWidgetItem, QMessageBox, QWidget
+from PyQt6.QtWidgets import QCheckBox, QFileDialog, QLabel, QListWidget, QListWidgetItem, QMessageBox, QWidget
 
 from lasercraft.core.controller import DocumentController
-from lasercraft.core.document import RasterLayer, VectorLayer
+from lasercraft.core.document import VectorLayer
 from lasercraft.ui import theme
 from lasercraft.ui.canvas import StudioCanvas
 from lasercraft.ui.widgets.common import PanelPage, SliderRow, button, combo, hbox, hint
@@ -29,31 +29,35 @@ class LaserPanel(PanelPage):
         self.chk_dedup.setChecked(True)
         self.chk_join = QCheckBox("Join Close Open Endpoints")
         self.chk_join.setChecked(True)
-        self.chk_norm = QCheckBox("Normalize Cut Stroke Width (Hairline)")
+        self.chk_norm = QCheckBox("Normalize Cut Strokes (Hairline)")
         self.chk_norm.setChecked(True)
-        self.chk_order = QCheckBox("Optimize Cut Order (Inner-First + Shortest Travel)")
+        self.chk_order = QCheckBox("Optimize Cut Order (Inner-First)")
         self.chk_order.setChecked(True)
         self.sl_simp = SliderRow("Node Simplification", 0.0, 3.0, 0.5, decimals=2, suffix=" px")
         for w in (self.chk_dedup, self.chk_join, self.chk_norm, self.chk_order, self.sl_simp):
             s_opt.addWidget(w)
 
-        s_opt.addWidget(button("Optimize Vector Layers for Laser", "optimize", self._run_optimize, primary=True))
+        s_opt.addWidget(button("Optimize Vector Layers", "optimize", self._run_optimize, primary=True))
         s_opt.addLayout(hbox(
-            button("Separate by Color", "layers", self._separate_colors),
-            button("Export Laser SVG...", "export", self._export_laser_svg),
+            button("Split by Color", "layers", self._separate_colors),
+            button("Export Laser SVG", "export", self._export_laser_svg),
+            spacing=6,
         ))
 
-        self.chk_preview = QCheckBox("Preview Cut (Red) / Score (Blue) / Engrave & Travel")
+        self.chk_preview = QCheckBox("Preview Cut / Score / Engrave && Travel")
         self.chk_preview.toggled.connect(self._toggle_cut_preview)
         s_opt.addWidget(self.chk_preview)
 
         # --- Geometry Validation & Diagnostics ---
-        s_val = self.section("Geometry Validation & Warnings", True)
+        s_val = self.section("Geometry Validation & Diagnostics", True)
         s_val.addWidget(button("Run Laser Geometry Check", "warning", self._run_validate))
-        self.lbl_summary = hint("Run check to inspect duplicates, open paths, overlaps & self-intersections.")
+        self.lbl_summary = QLabel("Run check to inspect duplicates, open paths & overlaps.")
+        self.lbl_summary.setObjectName("NumericValue")
+        self.lbl_summary.setWordWrap(True)
         s_val.addWidget(self.lbl_summary)
         self.issue_list = QListWidget()
-        self.issue_list.setMaximumHeight(160)
+        self.issue_list.setObjectName("BorderedList")
+        self.issue_list.setMaximumHeight(150)
         self.issue_list.currentRowChanged.connect(self._on_issue_selected)
         s_val.addWidget(self.issue_list)
 
@@ -109,8 +113,8 @@ class LaserPanel(PanelPage):
                 segs.append((p1, p2, col))
         self.canvas.set_diagnostic_segments(segs)
         self.lbl_summary.setText(
-            f"Paths: {rep.total_paths} ({rep.closed_paths} closed, {rep.open_paths} open)  •  Nodes: {rep.total_nodes}\n"
-            f"Cut: {rep.cut_length_px:.0f} px  •  Travel: {rep.travel_length_px:.0f} px  •  Est: {rep.estimated_seconds:.1f}s\n"
+            f"Paths: {rep.total_paths} ({rep.closed_paths} closed, {rep.open_paths} open)  ·  Nodes: {rep.total_nodes}\n"
+            f"Cut: {rep.cut_length_px:.0f} px  ·  Travel: {rep.travel_length_px:.0f} px  ·  Est: {rep.estimated_seconds:.1f}s\n"
             f"Issues: {len(rep.issues)}"
         )
 

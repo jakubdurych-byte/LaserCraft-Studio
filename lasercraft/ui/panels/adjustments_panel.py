@@ -72,7 +72,7 @@ class AdjustmentsPanel(PanelPage):
 
         # --- Creative & B&W Threshold ---
         s_fx = self.section("Effects & Threshold", False)
-        self.chk_bw = QCheckBox("B&W Threshold Mode")
+        self.chk_bw = QCheckBox("B&&W Threshold Mode")
         self.sl_thresh = SliderRow("Threshold", 0, 255, 140)
         self.chk_adapt = QCheckBox("Adaptive Threshold")
         self.chk_trans_w = QCheckBox("Transparent White")

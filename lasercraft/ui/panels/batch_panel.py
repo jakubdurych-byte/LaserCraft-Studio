@@ -1,4 +1,4 @@
-"""Dedicated Batch Processing & Comprehensive Image Converter Workspace."""
+"""Dedicated Batch Processing & Multi-Step Automation Workspace (V2)."""
 
 from __future__ import annotations
 
@@ -37,11 +37,44 @@ from lasercraft.batch.pipeline import (
 )
 from lasercraft.core.tasks import TaskHandle, TaskManager
 from lasercraft.io.formats import EXPORT_FORMATS, RESIZE_PRESETS, ExportOptions
-from lasercraft.ui.widgets.common import PanelPage, SliderRow, button, combo, hbox, hint
+from lasercraft.ui import icons
+from lasercraft.ui.widgets.common import PanelPage, SliderRow, button, combo, hbox, hint, vdivider
+
+
+def _human_step_label(index: int, step: BatchStep) -> str:
+    """Format a BatchStep cleanly for humans instead of dumping raw Python dicts."""
+    names = {
+        "remove_bg": "Remove Background",
+        "auto_trim": "Auto-Trim Borders",
+        "resize": "Resize Image",
+        "enhance": "AI Upscale & Enhance",
+        "laser_prep": "Laser Engraving Dither",
+        "trace_svg": "Vectorize to SVG",
+        "convert": "Convert & Export",
+    }
+    title = names.get(step.kind, step.kind.replace("_", " ").title())
+    parts: list[str] = []
+    p = step.params or {}
+    if step.kind == "remove_bg":
+        parts.append(str(p.get("mode", "ai")).upper())
+        if p.get("feather"):
+            parts.append(f"feather {p['feather']}px")
+    elif step.kind == "auto_trim" and p.get("padding"):
+        parts.append(f"{p['padding']}px pad")
+    elif step.kind == "resize":
+        parts.append(f"{p.get('width', '—')}×{p.get('height', '—')}")
+    elif step.kind == "enhance":
+        parts.append(f"{p.get('scale', 2)}× {p.get('preset', 'photo')}")
+    elif step.kind == "laser_prep":
+        parts.append(str(p.get("method", "dither")).replace("_", " "))
+    elif step.kind == "trace_svg":
+        parts.append(str(p.get("mode", "silhouette")))
+    detail = f"  ·  {', '.join(parts)}" if parts else ""
+    return f"{index + 1}. {title}{detail}"
 
 
 class BatchWorkspace(QWidget):
-    """Full-screen workspace for batch image conversion & multi-step automation workflows."""
+    """Full-screen studio workspace for batch image conversion & multi-step pipelines."""
 
     def __init__(self, tasks: TaskManager, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -52,62 +85,86 @@ class BatchWorkspace(QWidget):
         self._handle: TaskHandle | None = None
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(10, 10, 10, 10)
-        root.setSpacing(8)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
 
-        # Top action bar
-        top = QHBoxLayout()
-        top.addWidget(button("Add Files...", "file", self._add_files))
-        top.addWidget(button("Add Folder...", "folder", self._add_folder))
-        top.addWidget(button("Clear Queue", "trash", self._clear_files))
-        top.addSpacing(12)
-        top.addWidget(QLabel("Workflow Preset:"))
-        self.cmb_preset = combo([(p.name, i) for i, p in enumerate(BUILTIN_PRESETS)], 0, self._load_builtin_preset)
-        top.addWidget(self.cmb_preset)
-        top.addWidget(button("Save Preset...", "save", self._save_preset))
-        top.addWidget(button("Load Preset...", "open", self._load_preset_file))
+        # Clean Integrated Header Bar
+        hdr = QWidget()
+        hdr.setObjectName("InspectorHeader")
+        hdr.setFixedHeight(44)
+        top = QHBoxLayout(hdr)
+        top.setContentsMargins(16, 0, 16, 0)
+        top.setSpacing(8)
+
+        title = QLabel("Batch Automation")
+        title.setObjectName("SubHeading")
+        top.addWidget(title)
+        self.lbl_queue_badge = QLabel("0 files")
+        self.lbl_queue_badge.setObjectName("Badge")
+        top.addWidget(self.lbl_queue_badge)
+
+        top.addWidget(vdivider(18))
+
+        top.addWidget(button("Add Files", "file", self._add_files))
+        top.addWidget(button("Add Folder", "folder", self._add_folder))
+        top.addWidget(button("Clear", "trash", self._clear_files, tertiary=True))
         top.addStretch(1)
-        root.addLayout(top)
 
+        top.addWidget(hint("Preset:"))
+        self.cmb_preset = combo([(p.name, i) for i, p in enumerate(BUILTIN_PRESETS)], 0, self._load_builtin_preset)
+        self.cmb_preset.setMinimumWidth(220)
+        top.addWidget(self.cmb_preset)
+        top.addWidget(button("Save", "save", self._save_preset, tertiary=True))
+        top.addWidget(button("Load", "open", self._load_preset_file, tertiary=True))
+        root.addWidget(hdr)
+
+        # Main Splitter: Queue Table | Pipeline & Export Settings
         splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setHandleWidth(2)
 
-        # Left: File queue table
         left = QWidget()
         ll = QVBoxLayout(left)
-        ll.setContentsMargins(0, 0, 0, 0)
-        ll.addWidget(hint("Drag & drop images or folders here to build the batch queue."))
+        ll.setContentsMargins(16, 14, 12, 14)
+        ll.setSpacing(8)
+        ll.addWidget(hint("Drag & drop images or folders anywhere onto this queue to process them in batch."))
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["File", "Folder", "Status", "Output"])
+        self.table.setHorizontalHeaderLabels(["File", "Source Folder", "Status", "Output"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setShowGrid(False)
+        self.table.setAlternatingRowColors(True)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.table.setColumnWidth(2, 110)
-        self.table.setColumnWidth(3, 140)
+        self.table.setColumnWidth(3, 150)
         ll.addWidget(self.table, 1)
         splitter.addWidget(left)
 
-        # Right: Workflow steps + Export settings
         right = PanelPage()
-        right.setMinimumWidth(340)
+        right.setMinimumWidth(330)
+        right.setMaximumWidth(430)
 
-        s_steps = right.section("1. Processing Steps (In Order)", True)
+        s_steps = right.section("1. Pipeline Steps", True)
         self.step_list = QListWidget()
-        self.step_list.setMaximumHeight(140)
+        self.step_list.setObjectName("BorderedList")
+        self.step_list.setMaximumHeight(136)
         s_steps.addWidget(self.step_list)
         self.cmb_add_step = combo([
             ("Remove Background (AI)", "remove_bg"),
-            ("Auto-Trim Transparent Borders", "auto_trim"),
+            ("Auto-Trim Borders", "auto_trim"),
             ("Resize Image", "resize"),
-            ("Upscale & Enhance (2×)", "enhance"),
+            ("AI Upscale & Enhance (2×)", "enhance"),
             ("Laser Engraving Dither", "laser_prep"),
             ("Vectorize to SVG", "trace_svg"),
         ], "remove_bg")
+        self.cmb_add_step.setMinimumWidth(172)
         s_steps.addLayout(hbox(
             self.cmb_add_step,
             button("Add", "plus", self._add_step),
-            button("Remove", "trash", self._remove_step),
+            button("Remove", "trash", self._remove_step, tertiary=True),
+            spacing=5,
         ))
 
-        s_exp = right.section("2. Output & Conversion Settings", True)
+        s_exp = right.section("2. Output & Conversion", True)
         self.cmb_fmt = combo([(f"{f.code} ({f.ext})", f.code) for f in EXPORT_FORMATS], "WEBP")
         s_exp.addRow("Format", self.cmb_fmt)
         self.sl_qual = SliderRow("Quality", 10, 100, 90, suffix="%")
@@ -115,7 +172,7 @@ class BatchWorkspace(QWidget):
         self.chk_meta = QCheckBox("Preserve Metadata (EXIF / ICC)")
         self.chk_meta.setChecked(True)
         s_exp.addWidget(self.chk_meta)
-        self.cmb_profile = combo([("Preserve Profile", "preserve"), ("Convert to sRGB", "srgb"), ("Strip Profile", "strip")], "preserve")
+        self.cmb_profile = combo([("Preserve ICC", "preserve"), ("Convert to sRGB", "srgb"), ("Strip Profile", "strip")], "preserve")
         s_exp.addRow("Color Profile", self.cmb_profile)
 
         self.chk_resize = QCheckBox("Resize Output")
@@ -129,38 +186,44 @@ class BatchWorkspace(QWidget):
         self.sp_rh.setRange(0, 16000)
         self.sp_rh.setValue(1080)
         rw_box = QWidget()
-        rw_box.setLayout(hbox(self.sp_rw, QLabel("×"), self.sp_rh))
-        s_exp.addRow("Width × Height", rw_box)
+        rw_box.setLayout(hbox(self.sp_rw, QLabel("×"), self.sp_rh, spacing=6))
+        s_exp.addRow("W × H", rw_box)
         self.chk_aspect = QCheckBox("Maintain Aspect Ratio")
         self.chk_aspect.setChecked(True)
         s_exp.addWidget(self.chk_aspect)
 
         self.ed_template = QLineEdit("{name}")
         self.ed_template.setToolTip("Tokens: {name}, {fmt}, {ext}, {w}, {h}, {index}, {date}")
-        s_exp.addRow("File Name", self.ed_template)
+        s_exp.addRow("Filename", self.ed_template)
 
         out_row = QWidget()
         self.ed_outdir = QLineEdit(os.path.expanduser("~/LaserCraft_Export"))
-        out_row.setLayout(hbox(self.ed_outdir, button("...", on_click=self._pick_outdir)))
-        s_exp.addRow("Output Folder", out_row)
+        out_row.setLayout(hbox(self.ed_outdir, button("...", on_click=self._pick_outdir), spacing=5))
+        s_exp.addRow("Output Dir", out_row)
 
         splitter.addWidget(right)
-        splitter.setSizes([640, 380])
+        splitter.setSizes([720, 360])
         root.addWidget(splitter, 1)
 
-        # Bottom progress & run bar
-        bot = QHBoxLayout()
+        # Single Sleek Action Footer
+        footer = QWidget()
+        footer.setObjectName("DialogFooter")
+        bot = QHBoxLayout(footer)
+        bot.setContentsMargins(16, 10, 16, 10)
+        bot.setSpacing(10)
+        self.lbl_status = QLabel("Add images or folders to begin batch processing.")
+        self.lbl_status.setObjectName("Hint")
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
-        self.lbl_status = QLabel("Ready — add files to begin batch processing.")
-        self.btn_run = button("Run Batch", "play", self._run, primary=True)
+        self.progress.setFixedWidth(180)
         self.btn_cancel = button("Cancel", "stop", self._cancel, danger=True)
         self.btn_cancel.setEnabled(False)
+        self.btn_run = button("Run Batch Pipeline", "play", self._run, primary=True)
         bot.addWidget(self.lbl_status, 1)
         bot.addWidget(self.progress)
         bot.addWidget(self.btn_cancel)
         bot.addWidget(self.btn_run)
-        root.addLayout(bot)
+        root.addWidget(footer)
 
         self._load_builtin_preset(0)
 
@@ -186,7 +249,9 @@ class BatchWorkspace(QWidget):
                 self.table.setItem(r, 1, QTableWidgetItem(os.path.dirname(f)))
                 self.table.setItem(r, 2, QTableWidgetItem("Queued"))
                 self.table.setItem(r, 3, QTableWidgetItem("—"))
-        self.lbl_status.setText(f"{len(self._files)} file(s) in queue.")
+        n = len(self._files)
+        self.lbl_queue_badge.setText(f"{n} file{'s' if n != 1 else ''}")
+        self.lbl_status.setText(f"{n} file(s) ready in queue.")
 
     def _add_files(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(self, "Add Images to Batch Queue", os.path.expanduser("~"))
@@ -201,12 +266,13 @@ class BatchWorkspace(QWidget):
     def _clear_files(self) -> None:
         self._files.clear()
         self.table.setRowCount(0)
+        self.lbl_queue_badge.setText("0 files")
         self.lbl_status.setText("Queue cleared.")
 
     def _refresh_step_list(self) -> None:
         self.step_list.clear()
         for i, st in enumerate(self._steps):
-            self.step_list.addItem(QListWidgetItem(f"{i + 1}. {st.kind}  {st.params if st.params else ''}"))
+            self.step_list.addItem(QListWidgetItem(_human_step_label(i, st)))
 
     def _add_step(self) -> None:
         kind = self.cmb_add_step.currentData()
@@ -273,10 +339,14 @@ class BatchWorkspace(QWidget):
     def _save_preset(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, "Save Batch Preset", "batch_preset.json", "JSON (*.json)")
         if path:
-            p = BatchPreset(name=os.path.splitext(os.path.basename(path))[0], description="Custom",
-                            steps=self._steps, export=self._build_export_options())
+            p = BatchPreset(
+                name=os.path.splitext(os.path.basename(path))[0],
+                description="Custom",
+                steps=self._steps,
+                export=self._build_export_options(),
+            )
             save_preset(p, path)
-            self.lbl_status.setText(f"Saved preset: {path}")
+            self.lbl_status.setText(f"Saved preset: {os.path.basename(path)}")
 
     def _load_preset_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Load Batch Preset", "", "JSON (*.json)")
@@ -335,7 +405,11 @@ class BatchWorkspace(QWidget):
             QMessageBox.critical(self, "Batch Error", msg)
 
         self._handle = self.tasks.run(
-            run_batch, files, outdir, steps, opts,
+            run_batch,
+            files,
+            outdir,
+            steps,
+            opts,
             label="Batch Processing",
             on_progress=_on_progress,
             on_done=_on_done,
