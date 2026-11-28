@@ -25,8 +25,9 @@ from typing import Any
 
 import cv2
 import numpy as np
+from PIL import Image
 from PyQt6.QtCore import QPointF, Qt
-from PyQt6.QtGui import QColor, QImage, QPainter, QPen
+from PyQt6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
 
 from lasercraft.core.document import VectorLayer
 from lasercraft.laser.validator import EPS, Point, flatten_subpath
@@ -203,14 +204,20 @@ class OptimizeOptions:
 def _parse_hex_rgb(color: Any) -> tuple[int, int, int] | None:
     if not isinstance(color, str):
         return None
-    s = color.strip().lstrip("#")
+    raw = color.strip()
+    if not raw or raw.lower() in ("none", "transparent"):
+        return None
+    s = raw.lstrip("#")
     if len(s) == 3:
         s = "".join(c * 2 for c in s)
     if len(s) >= 6:
         try:
             return int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
         except ValueError:
-            return None
+            pass
+    qc = QColor(raw)
+    if qc.isValid():
+        return qc.red(), qc.green(), qc.blue()
     return None
 
 
@@ -224,10 +231,15 @@ def _normalize_color_hex(color: Any) -> str:
 def classify_laser_op(shape: Shape) -> str:
     """Classify a shape as ``"cut"``, ``"score"``, or ``"engrave"``.
 
+    * Explicit ``shape.meta["laser_op"]`` takes precedence when set.
     * Filled shapes are classified as ``"engrave"``.
     * Stroke-only shapes with dashed lines or blue stroke are ``"score"``.
     * Stroke-only shapes with red/hairline/other strokes are ``"cut"``.
     """
+    explicit = shape.meta.get("laser_op")
+    if explicit in ("cut", "score", "engrave"):
+        return explicit
+
     st = shape.style
     has_fill = st.fill is not None and st.fill_opacity > 0 and st.opacity > 0
     has_stroke = st.stroke is not None and st.stroke_width > 0 and st.stroke_opacity > 0 and st.opacity > 0
@@ -247,9 +259,6 @@ def classify_laser_op(shape: Shape) -> str:
                 return "cut"
         return "cut"
 
-    explicit = shape.meta.get("laser_op")
-    if explicit in ("cut", "score", "engrave"):
-        return explicit
     return "cut"
 
 
@@ -265,9 +274,7 @@ def separate_by_color(layers: list[VectorLayer]) -> list[VectorLayer]:
     for layer in layers:
         if not layer.visible:
             continue
-        for leaf, parent_matrix in iter_leaf_shapes(layer.shapes):
-            if not leaf.visible:
-                continue
+        for leaf, parent_matrix in iter_leaf_shapes(layer.shapes, visible_only=True):
             cloned = leaf.clone()
             if not is_identity(parent_matrix):
                 cloned.apply_matrix(parent_matrix)
@@ -331,20 +338,25 @@ def _segment_midpoint(a: Node, b: Node) -> Point:
 
 def _deduplicate_segments(
     shapes: list[PathShape],
-    seen_buckets: dict[tuple[int, int], list[tuple[Point, Point, Point]]],
+    seen_buckets_by_op: dict[str, dict[tuple[int, int], list[tuple[Point, Point, Point]]]],
     tol: float,
 ) -> tuple[list[PathShape], int]:
-    """Remove duplicate segments from shapes, breaking subpaths where duplicates occur."""
+    """Remove duplicate cut/score segments per op, breaking subpaths where duplicates occur."""
     cell = max(16.0, tol * 16.0)
     removed = 0
     out_shapes: list[PathShape] = []
 
-    def _is_seen(p1: Point, p2: Point, mid: Point) -> bool:
+    def _is_seen(
+        buckets: dict[tuple[int, int], list[tuple[Point, Point, Point]]],
+        p1: Point,
+        p2: Point,
+        mid: Point,
+    ) -> bool:
         gx = int(math.floor(mid[0] / cell))
         gy = int(math.floor(mid[1] / cell))
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1):
-                for q1, q2, qm in seen_buckets.get((gx + dx, gy + dy), ()):
+                for q1, q2, qm in buckets.get((gx + dx, gy + dy), ()):
                     if _dist(mid, qm) > tol:
                         continue
                     if (_dist(p1, q1) <= tol and _dist(p2, q2) <= tol) or (
@@ -353,12 +365,23 @@ def _deduplicate_segments(
                         return True
         return False
 
-    def _mark_seen(p1: Point, p2: Point, mid: Point) -> None:
+    def _mark_seen(
+        buckets: dict[tuple[int, int], list[tuple[Point, Point, Point]]],
+        p1: Point,
+        p2: Point,
+        mid: Point,
+    ) -> None:
         gx = int(math.floor(mid[0] / cell))
         gy = int(math.floor(mid[1] / cell))
-        seen_buckets[(gx, gy)].append((p1, p2, mid))
+        buckets[(gx, gy)].append((p1, p2, mid))
 
     for ps in shapes:
+        op = classify_laser_op(ps)
+        # Skip fill-only engrave shapes so filled geometry isn't torn open or collided with cut outlines
+        if op == "engrave":
+            out_shapes.append(ps)
+            continue
+        buckets = seen_buckets_by_op[op]
         new_subpaths: list[SubPath] = []
         for sp in ps.subpaths:
             if len(sp.nodes) < 2:
@@ -371,11 +394,11 @@ def _deduplicate_segments(
                     kept_flags.append(False)
                     continue
                 mid = _segment_midpoint(a, b)
-                if _is_seen(p1, p2, mid):
+                if _is_seen(buckets, p1, p2, mid):
                     kept_flags.append(False)
                     removed += 1
                 else:
-                    _mark_seen(p1, p2, mid)
+                    _mark_seen(buckets, p1, p2, mid)
                     kept_flags.append(True)
 
             if all(kept_flags):
@@ -384,7 +407,8 @@ def _deduplicate_segments(
             if not any(kept_flags):
                 continue
 
-            # Rebuild contiguous kept segment runs into open subpaths
+            # Rebuild contiguous kept segment runs strictly for THIS subpath
+            sp_runs: list[SubPath] = []
             current_nodes: list[Node] = []
             for keep, (a, b) in zip(kept_flags, segs):
                 if keep:
@@ -399,22 +423,27 @@ def _deduplicate_segments(
                     current_nodes.append(end_node)
                 else:
                     if len(current_nodes) >= 2:
-                        new_subpaths.append(SubPath(nodes=current_nodes, closed=False))
+                        sp_runs.append(SubPath(nodes=current_nodes, closed=False))
                     current_nodes = []
             if len(current_nodes) >= 2:
-                new_subpaths.append(SubPath(nodes=current_nodes, closed=False))
+                sp_runs.append(SubPath(nodes=current_nodes, closed=False))
 
-            # If original subpath was closed and both first and last runs survived, merge wrap-around
-            if sp.closed and len(new_subpaths) >= 2 and kept_flags[0] and kept_flags[-1]:
-                last_sp = new_subpaths.pop()
-                first_sp = new_subpaths[0]
+            # If original subpath was closed and both its first and last runs survived, merge wrap-around
+            if sp.closed and len(sp_runs) >= 2 and kept_flags[0] and kept_flags[-1]:
+                last_sp = sp_runs.pop()
+                first_sp = sp_runs[0]
                 if _dist(_node_pt(last_sp.nodes[-1]), _node_pt(first_sp.nodes[0])) <= tol:
-                    first_sp.nodes[0].in_x = last_sp.nodes[-1].in_x
-                    first_sp.nodes[0].in_y = last_sp.nodes[-1].in_y
+                    if last_sp.nodes[-1].has_in:
+                        first_sp.nodes[0].in_x = first_sp.nodes[0].x + (last_sp.nodes[-1].in_x - last_sp.nodes[-1].x)
+                        first_sp.nodes[0].in_y = first_sp.nodes[0].y + (last_sp.nodes[-1].in_y - last_sp.nodes[-1].y)
+                    else:
+                        first_sp.nodes[0].in_x, first_sp.nodes[0].in_y = first_sp.nodes[0].x, first_sp.nodes[0].y
                     merged_nodes = last_sp.nodes[:-1] + first_sp.nodes
-                    new_subpaths[0] = SubPath(nodes=merged_nodes, closed=False)
+                    sp_runs[0] = SubPath(nodes=merged_nodes, closed=False)
                 else:
-                    new_subpaths.append(last_sp)
+                    sp_runs.append(last_sp)
+
+            new_subpaths.extend(sp_runs)
 
         if new_subpaths:
             ps.subpaths = new_subpaths
@@ -427,16 +456,18 @@ def _join_open_subpaths(shapes: list[PathShape], tol: float) -> tuple[list[PathS
     """Join open subpaths whose endpoints touch within ``tol`` (same style/op)."""
     joined_count = 0
 
-    # Group open subpaths across shapes sharing the same (op, stroke, fill) key
-    def _style_key(ps: PathShape) -> tuple[str, str, str]:
+    # Group open subpaths across shapes sharing the same style/op key
+    def _style_key(ps: PathShape) -> tuple[str, str, str, float, tuple[float, ...]]:
         return (
             classify_laser_op(ps),
             _normalize_color_hex(ps.style.stroke),
             _normalize_color_hex(ps.style.fill),
+            round(ps.style.stroke_width, 3),
+            tuple(round(v, 3) for v in (ps.style.dash or ())),
         )
 
     closed_shapes: list[PathShape] = []
-    open_groups: dict[tuple[str, str, str], list[tuple[PathShape, SubPath]]] = defaultdict(list)
+    open_groups: dict[tuple[str, str, str, float, tuple[float, ...]], list[tuple[PathShape, SubPath]]] = defaultdict(list)
 
     for ps in shapes:
         closed_subs: list[SubPath] = []
@@ -447,8 +478,11 @@ def _join_open_subpaths(shapes: list[PathShape], tol: float) -> tuple[list[PathS
                 closed_subs.append(sp)
             elif len(sp.nodes) >= 3 and _dist(_node_pt(sp.nodes[0]), _node_pt(sp.nodes[-1])) <= tol:
                 # Close nearly-closed single subpath
-                sp.nodes[0].in_x = sp.nodes[-1].in_x - sp.nodes[-1].x + sp.nodes[0].x
-                sp.nodes[0].in_y = sp.nodes[-1].in_y - sp.nodes[-1].y + sp.nodes[0].y
+                if sp.nodes[-1].has_in:
+                    sp.nodes[0].in_x = sp.nodes[0].x + (sp.nodes[-1].in_x - sp.nodes[-1].x)
+                    sp.nodes[0].in_y = sp.nodes[0].y + (sp.nodes[-1].in_y - sp.nodes[-1].y)
+                else:
+                    sp.nodes[0].in_x, sp.nodes[0].in_y = sp.nodes[0].x, sp.nodes[0].y
                 sp.nodes.pop()
                 sp.closed = True
                 closed_subs.append(sp)
@@ -486,24 +520,40 @@ def _join_open_subpaths(shapes: list[PathShape], tol: float) -> tuple[list[PathS
                     b_end = _node_pt(b.nodes[-1])
 
                     if _dist(a_end, b_start) <= tol:
-                        a.nodes[-1].out_x, a.nodes[-1].out_y = b.nodes[0].out_x, b.nodes[0].out_y
+                        if b.nodes[0].has_out:
+                            a.nodes[-1].out_x = a.nodes[-1].x + (b.nodes[0].out_x - b.nodes[0].x)
+                            a.nodes[-1].out_y = a.nodes[-1].y + (b.nodes[0].out_y - b.nodes[0].y)
+                        else:
+                            a.nodes[-1].out_x, a.nodes[-1].out_y = a.nodes[-1].x, a.nodes[-1].y
                         a.nodes.extend(b.nodes[1:])
                         merged_idx = j
                         break
                     if _dist(a_end, b_end) <= tol:
                         b_rev = _reverse_subpath(b)
-                        a.nodes[-1].out_x, a.nodes[-1].out_y = b_rev.nodes[0].out_x, b_rev.nodes[0].out_y
+                        if b_rev.nodes[0].has_out:
+                            a.nodes[-1].out_x = a.nodes[-1].x + (b_rev.nodes[0].out_x - b_rev.nodes[0].x)
+                            a.nodes[-1].out_y = a.nodes[-1].y + (b_rev.nodes[0].out_y - b_rev.nodes[0].y)
+                        else:
+                            a.nodes[-1].out_x, a.nodes[-1].out_y = a.nodes[-1].x, a.nodes[-1].y
                         a.nodes.extend(b_rev.nodes[1:])
                         merged_idx = j
                         break
                     if _dist(a_start, b_end) <= tol:
-                        b.nodes[-1].out_x, b.nodes[-1].out_y = a.nodes[0].out_x, a.nodes[0].out_y
+                        if b.nodes[-1].has_in:
+                            a.nodes[0].in_x = a.nodes[0].x + (b.nodes[-1].in_x - b.nodes[-1].x)
+                            a.nodes[0].in_y = a.nodes[0].y + (b.nodes[-1].in_y - b.nodes[-1].y)
+                        else:
+                            a.nodes[0].in_x, a.nodes[0].in_y = a.nodes[0].x, a.nodes[0].y
                         a.nodes = b.nodes[:-1] + a.nodes
                         merged_idx = j
                         break
                     if _dist(a_start, b_start) <= tol:
                         b_rev = _reverse_subpath(b)
-                        b_rev.nodes[-1].out_x, b_rev.nodes[-1].out_y = a.nodes[0].out_x, a.nodes[0].out_y
+                        if b_rev.nodes[-1].has_in:
+                            a.nodes[0].in_x = a.nodes[0].x + (b_rev.nodes[-1].in_x - b_rev.nodes[-1].x)
+                            a.nodes[0].in_y = a.nodes[0].y + (b_rev.nodes[-1].in_y - b_rev.nodes[-1].y)
+                        else:
+                            a.nodes[0].in_x, a.nodes[0].in_y = a.nodes[0].x, a.nodes[0].y
                         a.nodes = b_rev.nodes[:-1] + a.nodes
                         merged_idx = j
                         break
@@ -514,8 +564,11 @@ def _join_open_subpaths(shapes: list[PathShape], tol: float) -> tuple[list[PathS
                     changed = True
                     # Check if the merged path now closes onto itself
                     if len(a.nodes) >= 3 and _dist(_node_pt(a.nodes[0]), _node_pt(a.nodes[-1])) <= tol:
-                        a.nodes[0].in_x = a.nodes[-1].in_x - a.nodes[-1].x + a.nodes[0].x
-                        a.nodes[0].in_y = a.nodes[-1].in_y - a.nodes[-1].y + a.nodes[0].y
+                        if a.nodes[-1].has_in:
+                            a.nodes[0].in_x = a.nodes[0].x + (a.nodes[-1].in_x - a.nodes[-1].x)
+                            a.nodes[0].in_y = a.nodes[0].y + (a.nodes[-1].in_y - a.nodes[-1].y)
+                        else:
+                            a.nodes[0].in_x, a.nodes[0].in_y = a.nodes[0].x, a.nodes[0].y
                         a.nodes.pop()
                         a.closed = True
                         joined_count += 1
@@ -537,7 +590,7 @@ def _join_open_subpaths(shapes: list[PathShape], tol: float) -> tuple[list[PathS
 
 
 def _rdp_points(pts: list[Point], eps: float) -> list[Point]:
-    """Iterative Ramer-Douglas-Peucker polyline simplification."""
+    """Iterative Ramer-Douglas-Peucker polyline simplification (bounded segment distance)."""
     n = len(pts)
     if n <= 2 or eps <= 0.0:
         return pts
@@ -554,16 +607,17 @@ def _rdp_points(pts: list[Point], eps: float) -> list[Point]:
         ax, ay = pts[lo]
         bx, by = pts[hi]
         dx, dy = bx - ax, by - ay
-        seg_len = math.hypot(dx, dy)
+        seg_len2 = dx * dx + dy * dy
 
         max_dist = -1.0
         max_idx = -1
         for k in range(lo + 1, hi):
             px, py = pts[k]
-            if seg_len < EPS:
+            if seg_len2 < EPS * EPS:
                 d = math.hypot(px - ax, py - ay)
             else:
-                d = abs((px - ax) * dy - (py - ay) * dx) / seg_len
+                t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / seg_len2))
+                d = math.hypot(px - (ax + t * dx), py - (ay + t * dy))
             if d > max_dist:
                 max_dist = d
                 max_idx = k
@@ -604,9 +658,7 @@ def _compute_travel_distance(layers: list[VectorLayer]) -> float:
     for layer in layers:
         if not layer.visible:
             continue
-        for leaf, parent_matrix in iter_leaf_shapes(layer.shapes):
-            if not leaf.visible:
-                continue
+        for leaf, parent_matrix in iter_leaf_shapes(layer.shapes, visible_only=True):
             ps = leaf.to_path_shape()
             if not is_identity(parent_matrix):
                 ps.apply_matrix(parent_matrix)
@@ -626,21 +678,69 @@ def _count_nodes(layers: list[VectorLayer]) -> int:
     for layer in layers:
         if not layer.visible:
             continue
-        for leaf, _ in iter_leaf_shapes(layer.shapes):
-            if leaf.visible:
-                total += leaf.node_count()
+        for leaf, _ in iter_leaf_shapes(layer.shapes, visible_only=True):
+            total += leaf.node_count()
     return total
+
+
+def _subpath_ring_path(sp: SubPath) -> QPainterPath:
+    from lasercraft.vector.model import subpaths_to_qpath
+
+    return subpaths_to_qpath([sp], fill_rule="nonzero")
+
+
+def _rect_encloses(outer, inner) -> bool:
+    return (
+        outer.left() <= inner.left() + EPS
+        and outer.right() >= inner.right() - EPS
+        and outer.top() <= inner.top() + EPS
+        and outer.bottom() >= inner.bottom() - EPS
+        and (outer.width() * outer.height() > inner.width() * inner.height() + EPS)
+    )
+
+
+def _order_subpaths_inner_first(ps: PathShape) -> None:
+    """Order closed subpaths within a single PathShape inner-holes-first."""
+    if len(ps.subpaths) <= 1:
+        return
+    m = len(ps.subpaths)
+    rings = [_subpath_ring_path(sp) for sp in ps.subpaths]
+    rects = [r.boundingRect() for r in rings]
+    depths = [0] * m
+    for i, sp in enumerate(ps.subpaths):
+        if not sp.nodes:
+            continue
+        pt = QPointF(sp.nodes[0].x, sp.nodes[0].y)
+        for j, sp_j in enumerate(ps.subpaths):
+            if i == j or not sp_j.closed:
+                continue
+            if _rect_encloses(rects[j], rects[i]) and rings[j].contains(pt):
+                depths[i] += 1
+    if any(depths):
+        order = sorted(range(m), key=lambda idx: -depths[idx])
+        ps.subpaths = [ps.subpaths[idx] for idx in order]
 
 
 def _order_shapes_for_laser(shapes: list[PathShape], inner_first: bool = True) -> list[PathShape]:
     """Order shapes inner-holes-first and by nearest-neighbor travel distance."""
+    if inner_first:
+        for ps in shapes:
+            _order_subpaths_inner_first(ps)
     if len(shapes) <= 1:
         return shapes
 
     n = len(shapes)
     qpaths = [s.path() for s in shapes]
     bounds = [qp.boundingRect() for qp in qpaths]
-    is_closed = [s.is_closed for s in shapes]
+    # Build individual closed-ring paths (WindingFill) so shapes inside a compound ring's hole are detected as nested
+    closed_rings: list[list[tuple[QPainterPath, Any]]] = []
+    for s in shapes:
+        rings_s = []
+        for sp in s.subpaths:
+            if sp.closed and sp.nodes:
+                rp = _subpath_ring_path(sp)
+                rings_s.append((rp, rp.boundingRect()))
+        closed_rings.append(rings_s)
 
     # Compute nesting depth: how many other closed shapes contain this shape
     depths = [0] * n
@@ -659,11 +759,10 @@ def _order_shapes_for_laser(shapes: list[PathShape], inner_first: bool = True) -
                 continue
             bi = bounds[i]
             for j in range(n):
-                if i == j or not is_closed[j]:
+                if i == j or not closed_rings[j]:
                     continue
-                bj = bounds[j]
-                if bj.contains(bi) and (bj.width() * bj.height() > bi.width() * bi.height() + EPS):
-                    if qpaths[j].contains(pt):
+                if _rect_encloses(bounds[j], bi):
+                    if any(_rect_encloses(rb, bi) and rp.contains(pt) for rp, rb in closed_rings[j]):
                         depths[i] += 1
 
     # Group by descending depth (innermost holes first) and apply nearest-neighbor within each group
@@ -736,7 +835,9 @@ def optimize_for_laser(
     total_joined = 0
 
     hairline_px = opts.cut_stroke_mm * opts.dpi / 25.4
-    seen_buckets: dict[tuple[int, int], list[tuple[Point, Point, Point]]] = defaultdict(list)
+    seen_buckets_by_op: dict[str, dict[tuple[int, int], list[tuple[Point, Point, Point]]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
 
     new_layers: list[VectorLayer] = []
     for layer in layers:
@@ -745,19 +846,17 @@ def optimize_for_laser(
 
         # Flatten leaf shapes into document-space PathShapes
         path_shapes: list[PathShape] = []
-        for leaf, parent_matrix in iter_leaf_shapes(layer.shapes):
-            if not leaf.visible:
-                continue
+        for leaf, parent_matrix in iter_leaf_shapes(layer.shapes, visible_only=True):
             ps = leaf.to_path_shape()
             if not is_identity(parent_matrix):
                 ps.apply_matrix(parent_matrix)
                 ps.bake_transform()
             path_shapes.append(ps)
 
-        # 1. Remove duplicate lines/segments
+        # 1. Remove duplicate lines/segments (per cut/score op; engrave fills preserved)
         if opts.remove_duplicates and path_shapes:
             path_shapes, removed = _deduplicate_segments(
-                path_shapes, seen_buckets, opts.dup_tolerance
+                path_shapes, seen_buckets_by_op, opts.dup_tolerance
             )
             total_removed_dups += removed
 
@@ -775,7 +874,7 @@ def optimize_for_laser(
         if opts.normalize_strokes:
             for ps in path_shapes:
                 op = classify_laser_op(ps)
-                if op in ("cut", "score") and ps.style.stroke is not None:
+                if op in ("cut", "score") and ps.style.stroke is not None and ps.style.stroke_width > 0:
                     ps.style.stroke_width = hairline_px
 
         # 5. Order paths (inner holes first + nearest-neighbor)
@@ -838,39 +937,18 @@ _BAYER_8X8 = (
 
 
 def _dither_floyd_steinberg(gray: np.ndarray, threshold: int) -> np.ndarray:
-    h, w = gray.shape
-    buf = gray.astype(np.float32).tolist()
-    out = np.empty((h, w), dtype=np.uint8)
-    thr = float(threshold)
-
-    for y in range(h):
-        row = buf[y]
-        row_next = buf[y + 1] if y + 1 < h else None
-        out_row = [0] * w
-        for x in range(w):
-            old = row[x]
-            new = 255.0 if old >= thr else 0.0
-            out_row[x] = 255 if new > 0.0 else 0
-            err = old - new
-            if err == 0.0:
-                continue
-            if x + 1 < w:
-                row[x + 1] += err * (7.0 / 16.0)
-            if row_next is not None:
-                if x > 0:
-                    row_next[x - 1] += err * (3.0 / 16.0)
-                row_next[x] += err * (5.0 / 16.0)
-                if x + 1 < w:
-                    row_next[x + 1] += err * (1.0 / 16.0)
-        out[y] = out_row
-    return out
+    """Fast C-accelerated Floyd-Steinberg dithering via Pillow honoring ``threshold``."""
+    shifted = np.clip(np.round(gray + (128.0 - float(threshold))), 0.0, 255.0).astype(np.uint8)
+    dithered = Image.fromarray(shifted, mode="L").convert("1", dither=Image.Dither.FLOYDSTEINBERG)
+    return (np.asarray(dithered, dtype=np.uint8) * 255)
 
 
 def _dither_jarvis(gray: np.ndarray, threshold: int) -> np.ndarray:
     h, w = gray.shape
-    buf = gray.astype(np.float32).tolist()
+    shifted = np.clip(gray + (128.0 - float(threshold)), 0.0, 255.0).astype(np.float32)
+    buf = shifted.tolist()
     out = np.empty((h, w), dtype=np.uint8)
-    thr = float(threshold)
+    thr = 128.0
     inv48 = 1.0 / 48.0
 
     for y in range(h):
@@ -931,32 +1009,37 @@ def prepare_raster_for_engraving(
     * ``"line_art"``: edge/sketch extraction (black lines on white background)
     """
     arr = np.asarray(rgba)
+    if arr.ndim < 2 or arr.shape[0] == 0 or arr.shape[1] == 0:
+        raise ValueError(f"Empty image array for engraving prep: {arr.shape}")
     if arr.ndim == 2:
         h, w = arr.shape
         gray = arr.astype(np.float32)
         alpha = np.full((h, w), 255, dtype=np.uint8)
     elif arr.ndim == 3 and arr.shape[2] >= 3:
         h, w = arr.shape[:2]
-        gray = (
-            0.299 * arr[:, :, 0].astype(np.float32)
-            + 0.587 * arr[:, :, 1].astype(np.float32)
-            + 0.114 * arr[:, :, 2].astype(np.float32)
-        )
-        alpha = arr[:, :, 3].copy() if arr.shape[2] >= 4 else np.full((h, w), 255, dtype=np.uint8)
+        rgb_f = arr[:, :, :3].astype(np.float32)
+        if arr.shape[2] >= 4:
+            alpha = arr[:, :, 3].copy()
+            # Composite over white so transparent areas don't engrave as solid black
+            a_f = alpha[:, :, None].astype(np.float32) / 255.0
+            rgb_f = rgb_f * a_f + 255.0 * (1.0 - a_f)
+        else:
+            alpha = np.full((h, w), 255, dtype=np.uint8)
+        gray = 0.299 * rgb_f[:, :, 0] + 0.587 * rgb_f[:, :, 1] + 0.114 * rgb_f[:, :, 2]
     else:
         raise ValueError(f"Unsupported image shape for engraving prep: {arr.shape}")
 
     # Contrast adjustment around mid-gray
     gray = np.clip((gray - 128.0) * float(contrast) + 128.0, 0.0, 255.0)
-    if invert:
+    key = method.lower().strip()
+    if invert and key != "line_art":
         gray = 255.0 - gray
 
-    key = method.lower().strip()
     if key == "threshold":
         bw = np.where(gray >= threshold, 255, 0).astype(np.uint8)
     elif key == "adaptive":
         g_u8 = gray.astype(np.uint8)
-        c_offset = float((threshold - 128) / 8.0) + 4.0
+        c_offset = float((128 - threshold) / 8.0) + 4.0
         bw = cv2.adaptiveThreshold(
             g_u8,
             255,
@@ -980,8 +1063,10 @@ def prepare_raster_for_engraving(
         low = max(10, int(threshold * 0.5))
         high = max(low + 20, min(255, int(threshold * 1.4)))
         edges = cv2.Canny(blurred, low, high)
-        # Black lines (0) on white background (255) for laser engraving
+        # Black lines (0) on white background (255); invert after Canny when requested
         bw = np.where(edges > 0, 0, 255).astype(np.uint8)
+        if invert:
+            bw = (255 - bw).astype(np.uint8)
     else:
         raise ValueError(f"Unknown engraving preparation method: {method!r}")
 
@@ -1026,9 +1111,7 @@ def render_cut_engrave_preview(
     for layer in layers:
         if not layer.visible:
             continue
-        for leaf, parent_matrix in iter_leaf_shapes(layer.shapes):
-            if not leaf.visible:
-                continue
+        for leaf, parent_matrix in iter_leaf_shapes(layer.shapes, visible_only=True):
             ps = leaf.to_path_shape()
             if not is_identity(parent_matrix):
                 ps.apply_matrix(parent_matrix)

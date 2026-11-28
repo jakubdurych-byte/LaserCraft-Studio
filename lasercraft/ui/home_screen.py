@@ -268,7 +268,7 @@ class StudioHomeScreen(QScrollArea):
         self.setAcceptDrops(True)
 
         self._theme_swatches: list[_ThemeQuickSwatch] = []
-        self._thumb_cache: dict[str, QPixmap] = {}
+        self._thumb_cache: dict[tuple[str, float, str], QPixmap] = {}
 
         outer = QWidget()
         outer.setObjectName("HomeSurface")
@@ -475,8 +475,13 @@ class StudioHomeScreen(QScrollArea):
 
     # ------------------------------------------------------------------
     def _thumbnail_for(self, path: str) -> QPixmap:
-        if path in self._thumb_cache:
-            return self._thumb_cache[path]
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            mtime = 0.0
+        key = (path, mtime, theme.current().key)
+        if key in self._thumb_cache:
+            return self._thumb_cache[key]
         ext = os.path.splitext(path)[1].lower()
         pm = QPixmap()
         if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".ico"):
@@ -486,7 +491,9 @@ class StudioHomeScreen(QScrollArea):
         if pm.isNull():
             ic_name = "layer_vector" if ext == ".svg" else ("layers" if ext == ".lcproj" else "image")
             pm = icons.pixmap(ic_name, 20, theme.current().accent)
-        self._thumb_cache[path] = pm
+        if len(self._thumb_cache) > 64:
+            self._thumb_cache.clear()
+        self._thumb_cache[key] = pm
         return pm
 
     def refresh(self) -> None:
@@ -630,11 +637,21 @@ class StudioHomeScreen(QScrollArea):
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls():
-            event.acceptProposedAction()
+            for url in event.mimeData().urls():
+                if url.isLocalFile():
+                    p = url.toLocalFile().lower()
+                    if p.endswith(".lcproj") or any(p.endswith(e) for e in SUPPORTED_INPUT_EXTENSIONS):
+                        event.acceptProposedAction()
+                        return
+        event.ignore()
 
     def dropEvent(self, event: QDropEvent) -> None:
+        accepted = False
         for url in event.mimeData().urls():
             if url.isLocalFile():
-                self.recentFileRequested.emit(url.toLocalFile())
-                event.acceptProposedAction()
-                return
+                p = url.toLocalFile()
+                if p.lower().endswith(".lcproj") or any(p.lower().endswith(e) for e in SUPPORTED_INPUT_EXTENSIONS):
+                    self.recentFileRequested.emit(p)
+                    accepted = True
+        if accepted:
+            event.acceptProposedAction()

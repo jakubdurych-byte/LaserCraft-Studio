@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import QCheckBox, QFileDialog, QGridLayout, QWidget
+from PyQt6.QtWidgets import QCheckBox, QFileDialog, QGridLayout, QMessageBox, QWidget
 
 from lasercraft.core.controller import DocumentController
 from lasercraft.core.document import RasterLayer
@@ -112,7 +112,12 @@ class CutoutPanel(PanelPage):
         self.chk_split.setChecked(False)
 
     def _active_raster(self) -> RasterLayer | None:
-        return self.ctrl.doc.active_raster() if self.ctrl else None
+        if not self.ctrl:
+            return None
+        lyr = self.ctrl.doc.active_raster()
+        if not lyr or self.ctrl.doc.is_effectively_locked(lyr):
+            return None
+        return lyr
 
     def _run_ai_bg(self) -> None:
         lyr = self._active_raster()
@@ -120,7 +125,8 @@ class CutoutPanel(PanelPage):
             return
         from lasercraft.raster.cutout import CutoutOptions, remove_background_ai
 
-        self._before_rgba = lyr.rendered().copy()
+        before_snap = lyr.rendered().copy()
+        self._before_rgba = before_snap
         opts = CutoutOptions(
             mode=self.cmb_mode.currentData(),
             refine_edges=self.chk_refine.isChecked(),
@@ -129,18 +135,31 @@ class CutoutPanel(PanelPage):
             feather=self.sl_feather.int_value(),
             edge_smooth=self.sl_smooth.int_value(),
         )
-        src = lyr.rendered().copy()
+        src = before_snap.copy()
+        target_ctrl = self.ctrl
+        target_lyr_id = lyr.id
 
         def _done(res: np.ndarray) -> None:
-            if not self.ctrl:
+            if target_ctrl is not self.ctrl:
                 return
-            with self.ctrl.edit("AI Background Removal", structure=False):
-                lyr.image = res
-                lyr.adjustments.clear()
-            if self.chk_split.isChecked():
+            tlyr = target_ctrl.doc.get(target_lyr_id)
+            if not isinstance(tlyr, RasterLayer) or target_ctrl.doc.is_effectively_locked(tlyr):
+                return
+            with target_ctrl.edit("AI Background Removal", structure=False):
+                tlyr.image = res
+                tlyr.mask = None
+                tlyr.adjustments.clear()
+            if self.chk_split.isChecked() and self._before_rgba is not None:
                 self.canvas.set_split_comparison(True, self._before_rgba)
 
-        self.tasks.run(remove_background_ai, src, opts, label="AI Background Removal", on_done=_done)
+        self.tasks.run(
+            remove_background_ai,
+            src,
+            opts,
+            label="AI Background Removal",
+            on_done=_done,
+            on_error=lambda exc: QMessageBox.warning(self, "AI Background Removal Failed", str(exc)),
+        )
 
     def _run_smart_border(self) -> None:
         lyr = self._active_raster()
@@ -152,7 +171,10 @@ class CutoutPanel(PanelPage):
         res = remove_bg_smart_border(self._before_rgba, tolerance=30, feather=max(1, self.sl_feather.int_value()))
         with self.ctrl.edit("Auto-Border BG Remove", structure=False):
             lyr.image = res
+            lyr.mask = None
             lyr.adjustments.clear()
+        if self.chk_split.isChecked():
+            self.canvas.set_split_comparison(True, self._before_rgba)
 
     def _run_color_bg(self, rgb: tuple[int, int, int]) -> None:
         lyr = self._active_raster()
@@ -164,7 +186,10 @@ class CutoutPanel(PanelPage):
         res = remove_bg_color(self._before_rgba, target_rgb=rgb, tolerance=30, feather=max(1, self.sl_feather.int_value()))
         with self.ctrl.edit("Color-Key BG Remove", structure=False):
             lyr.image = res
+            lyr.mask = None
             lyr.adjustments.clear()
+        if self.chk_split.isChecked():
+            self.canvas.set_split_comparison(True, self._before_rgba)
 
     def _select_subject(self) -> None:
         if not self.ctrl:
@@ -172,14 +197,21 @@ class CutoutPanel(PanelPage):
         from lasercraft.raster.selection import select_subject_mask
 
         comp = self.ctrl.doc.composite()
+        target_ctrl = self.ctrl
 
         def _done(mask: np.ndarray) -> None:
-            if not self.ctrl:
+            if target_ctrl is not self.ctrl:
                 return
-            with self.ctrl.edit("Select Subject", structure=False):
-                self.ctrl.doc.selection = mask
+            with target_ctrl.edit("Select Subject", structure=False):
+                target_ctrl.doc.selection = mask
 
-        self.tasks.run(select_subject_mask, comp, label="Select Subject (AI)", on_done=_done)
+        self.tasks.run(
+            select_subject_mask,
+            comp,
+            label="Select Subject (AI)",
+            on_done=_done,
+            on_error=lambda exc: QMessageBox.warning(self, "Select Subject Failed", str(exc)),
+        )
 
     def _mod_sel(self, op: str) -> None:
         if not self.ctrl or self.ctrl.doc.selection is None:
@@ -209,13 +241,23 @@ class CutoutPanel(PanelPage):
         from lasercraft.raster.selection import apply_mask_to_rgba
 
         sel = self.ctrl.doc.selection
-        if sel.shape[:2] != lyr.image.shape[:2]:
-            import cv2
-
-            sel = cv2.resize(sel, (lyr.width, lyr.height), interpolation=cv2.INTER_LINEAR)
-        res = apply_mask_to_rgba(lyr.rendered(), sel, keep_inside=keep_inside)
+        lh, lw = lyr.image.shape[:2]
+        sh, sw = sel.shape[:2]
+        if lyr.x == 0 and lyr.y == 0 and (sh, sw) == (lh, lw):
+            lyr_sel = sel
+        else:
+            # Map document-space selection into layer-local coordinates respecting (lyr.x, lyr.y)
+            lyr_sel = np.zeros((lh, lw), dtype=np.uint8)
+            dx0 = max(0, lyr.x)
+            dy0 = max(0, lyr.y)
+            dx1 = min(sw, lyr.x + lw)
+            dy1 = min(sh, lyr.y + lh)
+            if dx1 > dx0 and dy1 > dy0:
+                lyr_sel[dy0 - lyr.y : dy1 - lyr.y, dx0 - lyr.x : dx1 - lyr.x] = sel[dy0:dy1, dx0:dx1]
+        res = apply_mask_to_rgba(lyr.rendered(), lyr_sel, keep_inside=keep_inside)
         with self.ctrl.edit("Keep Selection Cutout" if keep_inside else "Delete Selection", structure=False):
             lyr.image = res
+            lyr.mask = None
             lyr.adjustments.clear()
             self.ctrl.doc.selection = None
 
@@ -224,8 +266,11 @@ class CutoutPanel(PanelPage):
         if path:
             from lasercraft.io.formats import load_image
 
-            self._bg_image, _ = load_image(path)
-            self.cmb_bg.setCurrentIndex(self.cmb_bg.findData("image"))
+            try:
+                self._bg_image, _ = load_image(path)
+                self.cmb_bg.setCurrentIndex(self.cmb_bg.findData("image"))
+            except Exception as exc:
+                QMessageBox.warning(self, "Load Background Failed", str(exc))
 
     def _apply_bg_replace(self) -> None:
         lyr = self._active_raster()
@@ -235,11 +280,14 @@ class CutoutPanel(PanelPage):
 
         c1 = QColor(self.col_bg1.color() or "#FFFFFF")
         c2 = QColor(self.col_bg2.color() or "#1E293B")
+        rgb1 = (c1.red(), c1.green(), c1.blue())
+        rgb2 = (c2.red(), c2.green(), c2.blue())
         opts = BackgroundOptions(
             kind=self.cmb_bg.currentData(),
-            color1=(c1.red(), c1.green(), c1.blue()),
-            color2=(c2.red(), c2.green(), c2.blue()),
-            bg_image=self._bg_image,
+            color=rgb1,
+            color1=rgb1,
+            color2=rgb2,
+            bg_rgba=self._bg_image,
             blur_radius=self.sl_bg_blur.int_value(),
             bg_brightness=self.sl_bg_bright.int_value(),
             shadow_enabled=self.chk_shadow.isChecked(),
@@ -251,10 +299,15 @@ class CutoutPanel(PanelPage):
         res = replace_background(lyr.rendered(), original_rgba=self._before_rgba, options=opts)
         with self.ctrl.edit("Replace Background", structure=False):
             lyr.image = res
+            lyr.mask = None
             lyr.adjustments.clear()
 
     def _toggle_split(self, on: bool) -> None:
         if on and self._before_rgba is not None:
             self.canvas.set_split_comparison(True, self._before_rgba)
         else:
+            if on:
+                self.chk_split.blockSignals(True)
+                self.chk_split.setChecked(False)
+                self.chk_split.blockSignals(False)
             self.canvas.set_split_comparison(False)

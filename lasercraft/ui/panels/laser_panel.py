@@ -5,16 +5,23 @@ from __future__ import annotations
 from PyQt6.QtWidgets import QCheckBox, QFileDialog, QLabel, QListWidget, QListWidgetItem, QMessageBox, QWidget
 
 from lasercraft.core.controller import DocumentController
-from lasercraft.core.document import VectorLayer
+from lasercraft.core.document import RasterLayer, VectorLayer
+from lasercraft.core.tasks import TaskManager
 from lasercraft.ui import theme
 from lasercraft.ui.canvas import StudioCanvas
 from lasercraft.ui.widgets.common import PanelPage, SliderRow, button, combo, hbox, hint
 
 
 class LaserPanel(PanelPage):
-    def __init__(self, canvas: StudioCanvas, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        canvas: StudioCanvas,
+        parent: QWidget | None = None,
+        tasks: TaskManager | None = None,
+    ) -> None:
         super().__init__(parent)
         self.canvas = canvas
+        self.tasks = tasks
         self.ctrl: DocumentController | None = None
         self._report = None
 
@@ -22,7 +29,7 @@ class LaserPanel(PanelPage):
         s_opt = self.section("Laser Workflow & SVG Optimization", True)
         from lasercraft.laser.optimizer import LASER_PRESETS
 
-        self.cmb_preset = combo([(p.name, k) for k, p in LASER_PRESETS.items()])
+        self.cmb_preset = combo([(p.name, k) for k, p in LASER_PRESETS.items()], on_change=self._on_preset_changed)
         s_opt.addRow("Preset", self.cmb_preset)
 
         self.chk_dedup = QCheckBox("Remove Duplicate / Overlapping Lines")
@@ -80,20 +87,46 @@ class LaserPanel(PanelPage):
         s_ras.addWidget(button("Apply Raster Engraving Prep", "ws_laser", self._run_raster_prep))
 
     def set_controller(self, ctrl: DocumentController | None) -> None:
+        if self.ctrl is not None:
+            try:
+                self.ctrl.changed.disconnect(self._on_doc_changed)
+            except TypeError:
+                pass
         self.ctrl = ctrl
         self._report = None
         self.issue_list.clear()
         self.canvas.set_diagnostic_segments([])
         if self.chk_preview.isChecked():
             self.chk_preview.setChecked(False)
+        if ctrl is not None:
+            ctrl.changed.connect(self._on_doc_changed)
 
-    def _vector_layers(self) -> list[VectorLayer]:
+    def _on_doc_changed(self) -> None:
+        if self._report is not None:
+            self._report = None
+            self.issue_list.clear()
+            self.canvas.set_diagnostic_segments([])
+        if self.chk_preview.isChecked():
+            self._toggle_cut_preview(True)
+
+    def _on_preset_changed(self, preset_key: str) -> None:
+        from lasercraft.laser.optimizer import LASER_PRESETS
+
+        preset = LASER_PRESETS.get(preset_key)
+        if not preset:
+            return
+        self.chk_dedup.setChecked(preset.remove_duplicates)
+        self.chk_join.setChecked(preset.join_open_tol > 0.0)
+        self.chk_order.setChecked(preset.order_paths)
+        self.sl_simp.setValue(preset.simplify_tol)
+
+    def _vector_layers(self, unlocked_only: bool = False) -> list[VectorLayer]:
         if not self.ctrl:
             return []
-        return [lyr for lyr in self.ctrl.doc.all_layers() if isinstance(lyr, VectorLayer) and lyr.visible]
+        return self.ctrl.doc.visible_vector_layers(unlocked_only=unlocked_only)
 
     def _run_validate(self) -> None:
-        layers = self._vector_layers()
+        layers = self._vector_layers(unlocked_only=False)
         if not layers:
             self.lbl_summary.setText("No visible vector layers to validate. Trace or draw vector shapes first.")
             return
@@ -128,17 +161,26 @@ class LaserPanel(PanelPage):
     def _run_optimize(self) -> None:
         if not self.ctrl:
             return
-        layers = self._vector_layers()
+        layers = self._vector_layers(unlocked_only=True)
         if not layers:
+            self.lbl_summary.setText("No unlocked visible vector layers to optimize.")
             return
-        from lasercraft.laser.optimizer import OptimizeOptions, optimize_for_laser
+        from lasercraft.laser.optimizer import LASER_PRESETS, OptimizeOptions, optimize_for_laser
 
+        preset = LASER_PRESETS.get(self.cmb_preset.currentData())
+        simp_tol = float(self.sl_simp.value())
         opts = OptimizeOptions(
             remove_duplicates=self.chk_dedup.isChecked(),
-            join_open_tolerance=2.0 if self.chk_join.isChecked() else 0.0,
-            simplify_tolerance=self.sl_simp.value(),
-            normalize_stroke_width=0.38 if self.chk_norm.isChecked() else 0.0,
+            join_open_paths=self.chk_join.isChecked(),
+            join_tolerance=(preset.join_open_tol if (preset and preset.join_open_tol > 0) else 1.5),
+            simplify=simp_tol > 0.0,
+            simplify_tolerance=simp_tol,
+            normalize_strokes=self.chk_norm.isChecked(),
+            cut_stroke_mm=preset.cut_stroke_mm if preset else 0.1,
+            dpi=preset.dpi if preset else float(self.ctrl.doc.dpi),
             order_paths=self.chk_order.isChecked(),
+            inner_first=True,
+            separate_by_color=False,
         )
         new_layers, stats = optimize_for_laser(layers, opts)
         with self.ctrl.edit("Optimize Vector for Laser"):
@@ -156,12 +198,15 @@ class LaserPanel(PanelPage):
     def _separate_colors(self) -> None:
         if not self.ctrl:
             return
-        layers = self._vector_layers()
+        layers = self._vector_layers(unlocked_only=True)
         if not layers:
             return
         from lasercraft.laser.optimizer import separate_by_color
 
         separated = separate_by_color(layers)
+        if not separated:
+            self.lbl_summary.setText("No vector shapes found to split by color.")
+            return
         with self.ctrl.edit("Separate Laser Layers by Color"):
             for lyr in layers:
                 self.ctrl.doc.remove_layer(lyr.id)
@@ -174,8 +219,9 @@ class LaserPanel(PanelPage):
             return
         from lasercraft.laser.optimizer import render_cut_engrave_preview
 
-        layers = self._vector_layers()
+        layers = self._vector_layers(unlocked_only=False)
         if not layers:
+            self.canvas.set_overlay_image(None)
             return
         ov = render_cut_engrave_preview(self.ctrl.doc.width, self.ctrl.doc.height, layers)
         self.canvas.set_overlay_image(ov, opacity=0.9)
@@ -183,7 +229,7 @@ class LaserPanel(PanelPage):
     def _export_laser_svg(self) -> None:
         if not self.ctrl:
             return
-        layers = self._vector_layers()
+        layers = self._vector_layers(unlocked_only=False)
         if not layers:
             QMessageBox.information(self, "No Vector Layers", "Create or trace at least one vector layer first.")
             return
@@ -192,28 +238,58 @@ class LaserPanel(PanelPage):
             return
         if not path.lower().endswith(".svg"):
             path += ".svg"
+        from lasercraft.laser.optimizer import LASER_PRESETS
         from lasercraft.vector.svg_io import export_svg
 
-        svg_str = export_svg(self.ctrl.doc.width, self.ctrl.doc.height, layers, laser_friendly=True)
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(svg_str)
-        self.lbl_summary.setText(f"Exported laser SVG: {path}")
+        preset = LASER_PRESETS.get(self.cmb_preset.currentData())
+        dpi = preset.dpi if preset else float(self.ctrl.doc.dpi)
+        try:
+            svg_str = export_svg(self.ctrl.doc.width, self.ctrl.doc.height, layers, laser_friendly=True, dpi=dpi)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(svg_str)
+            self.lbl_summary.setText(f"Exported laser SVG: {path}")
+        except OSError as exc:
+            QMessageBox.warning(self, "Export Failed", f"Could not write laser SVG:\n{exc}")
 
     def _run_raster_prep(self) -> None:
         if not self.ctrl:
             return
         lyr = self.ctrl.doc.active_raster()
-        if not lyr:
+        if not lyr or self.ctrl.doc.is_effectively_locked(lyr):
             return
         from lasercraft.laser.optimizer import prepare_raster_for_engraving
 
-        res = prepare_raster_for_engraving(
-            lyr.rendered(),
-            method=self.cmb_dither.currentData(),
-            threshold=self.sl_rthresh.int_value(),
-            contrast=self.sl_rcont.value(),
-            invert=self.chk_rinv.isChecked(),
-        )
-        with self.ctrl.edit(f"Laser Raster Prep ({self.cmb_dither.currentData()})", structure=False):
-            lyr.image = res
-            lyr.adjustments.clear()
+        method = self.cmb_dither.currentData()
+        thresh = self.sl_rthresh.int_value()
+        cont = self.sl_rcont.value()
+        inv = self.chk_rinv.isChecked()
+        src = lyr.rendered().copy()
+        target_ctrl = self.ctrl
+        target_lyr_id = lyr.id
+
+        def _apply(res) -> None:
+            if target_ctrl is not self.ctrl:
+                return
+            tlyr = target_ctrl.doc.get(target_lyr_id)
+            if not isinstance(tlyr, RasterLayer) or target_ctrl.doc.is_effectively_locked(tlyr):
+                return
+            with target_ctrl.edit(f"Laser Raster Prep ({method})", structure=False):
+                tlyr.image = res
+                tlyr.mask = None
+                tlyr.adjustments.clear()
+
+        if self.tasks is not None:
+            self.tasks.run(
+                prepare_raster_for_engraving,
+                src,
+                method=method,
+                threshold=thresh,
+                contrast=cont,
+                invert=inv,
+                label=f"Preparing Raster ({method})",
+                on_done=_apply,
+                on_error=lambda exc: QMessageBox.warning(self, "Laser Raster Prep Failed", str(exc)),
+            )
+        else:
+            res = prepare_raster_for_engraving(src, method=method, threshold=thresh, contrast=cont, invert=inv)
+            _apply(res)

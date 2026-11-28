@@ -93,7 +93,7 @@ BUILTIN_PRESETS: list[BatchPreset] = [
         name="2× Upscale & Enhance PNG",
         description="Upscale images 2× with detail enhancement and export lossless PNG.",
         steps=[
-            BatchStep("enhance", {"scale": 2, "preset": "photo", "sharpen": 0.35, "denoise": 0.2}),
+            BatchStep("enhance", {"scale": 2, "preset": "photo", "sharpen": 35.0, "denoise": 20.0}),
             BatchStep("convert", {}),
         ],
         export=ExportOptions(format="PNG", png_compression=6, keep_metadata=True),
@@ -105,7 +105,7 @@ BUILTIN_PRESETS: list[BatchPreset] = [
             BatchStep("laser_prep", {"method": "otsu", "threshold": 128, "invert": False}),
             BatchStep(
                 "trace_svg",
-                {"mode": "bw", "threshold": 128, "noise_filter": 4, "smoothing": 0.7, "stroke_width": 0.2},
+                {"mode": "outlines", "threshold": 128, "noise_filter": 4, "smoothing": 0.7, "stroke_width": 0.2},
             ),
             BatchStep("convert", {}),
         ],
@@ -136,10 +136,12 @@ def _export_options_to_dict(opts: ExportOptions) -> dict[str, Any]:
 def _export_options_from_dict(data: dict[str, Any]) -> ExportOptions:
     valid_fields = {f.name for f in dataclasses.fields(ExportOptions)}
     filtered = {k: v for k, v in data.items() if k in valid_fields}
-    if "bg_color" in filtered and isinstance(filtered["bg_color"], list):
+    if "bg_color" in filtered:
         bg = filtered["bg_color"]
-        if len(bg) >= 3:
+        if isinstance(bg, (list, tuple)) and len(bg) >= 3:
             filtered["bg_color"] = (int(bg[0]), int(bg[1]), int(bg[2]))
+        else:
+            filtered.pop("bg_color", None)
     return ExportOptions(**filtered)
 
 
@@ -194,8 +196,9 @@ def collect_input_files(paths: list[str], recursive: bool = True) -> list[str]:
         if ext not in SUPPORTED_INPUT_EXTENSIONS:
             return
         norm = os.path.abspath(file_path)
-        if norm not in seen and os.path.isfile(norm):
-            seen.add(norm)
+        key = os.path.normcase(norm)
+        if key not in seen and os.path.isfile(norm):
+            seen.add(key)
             collected.append(norm)
 
     for raw in paths:
@@ -246,10 +249,12 @@ def _step_remove_bg(rgba: np.ndarray, params: dict[str, Any], token: CancelToken
 
     if mode == "smart_border":
         try:
-            from lasercraft.raster.cutout import remove_background_smart_border
+            from lasercraft.raster.cutout import remove_bg_smart_border
 
-            return remove_background_smart_border(rgba, tolerance=tolerance, feather=feather)
-        except Exception:
+            return remove_bg_smart_border(rgba, tolerance=tolerance, feather=feather)
+        except Cancelled:
+            raise
+        except ImportError:
             pass
         # Border flood-fill fallback
         h, w = rgba.shape[:2]
@@ -267,20 +272,25 @@ def _step_remove_bg(rgba: np.ndarray, params: dict[str, Any], token: CancelToken
         return out
 
     if mode == "color":
+        target = params.get("color")
+        if target is None:
+            rgb = rgba[:, :, :3].astype(np.float32)
+            corners = np.array([rgb[0, 0], rgb[0, -1], rgb[-1, 0], rgb[-1, -1]], dtype=np.float32)
+            med = np.median(corners, axis=0)
+            target_rgb = (int(round(med[0])), int(round(med[1])), int(round(med[2])))
+        else:
+            target_rgb = (int(target[0]), int(target[1]), int(target[2]))
         try:
-            from lasercraft.raster.cutout import remove_background_color
+            from lasercraft.raster.cutout import remove_bg_color
 
-            return remove_background_color(rgba, tolerance=tolerance, feather=feather)
-        except Exception:
+            return remove_bg_color(rgba, target_rgb=target_rgb, tolerance=tolerance, feather=feather)
+        except Cancelled:
+            raise
+        except ImportError:
             pass
         # Corner-sampled color distance keying fallback
         rgb = rgba[:, :, :3].astype(np.float32)
-        target = params.get("color")
-        if target is None:
-            corners = np.array([rgb[0, 0], rgb[0, -1], rgb[-1, 0], rgb[-1, -1]], dtype=np.float32)
-            key_rgb = np.median(corners, axis=0)
-        else:
-            key_rgb = np.array(target[:3], dtype=np.float32)
+        key_rgb = np.array(target_rgb, dtype=np.float32)
         dist = np.linalg.norm(rgb - key_rgb[None, None, :], axis=2)
         alpha = np.where(dist <= float(tolerance) * 1.732, 0, rgba[:, :, 3]).astype(np.uint8)
         out = rgba.copy()
@@ -312,9 +322,15 @@ def _step_enhance(rgba: np.ndarray, params: dict[str, Any], token: CancelToken |
 
         valid = {f.name for f in dataclasses.fields(EnhanceOptions)}
         kw = {k: v for k, v in params.items() if k in valid}
+        # Normalize legacy 0..1 sharpen/denoise floats into EnhanceOptions' 0..100 range
+        for k_norm in ("sharpen", "denoise", "detail", "deblur"):
+            if k_norm in kw and isinstance(kw[k_norm], (int, float)) and 0.0 < float(kw[k_norm]) <= 1.0:
+                kw[k_norm] = float(kw[k_norm]) * 100.0
         opts = EnhanceOptions(**kw)
         return upscale_and_enhance(rgba, opts, token=token)
-    except Exception:
+    except Cancelled:
+        raise
+    except ImportError:
         pass
 
     from lasercraft.ai.manager import ai_enhance_image, ai_super_resolution
@@ -323,6 +339,8 @@ def _step_enhance(rgba: np.ndarray, params: dict[str, Any], token: CancelToken |
     if scale > 1:
         out = ai_super_resolution(out, scale=scale, preset=preset, token=token)
     strength = max(sharpen, denoise)
+    if strength > 1.0:
+        strength /= 100.0
     if strength > 0.0 or scale <= 1:
         out = ai_enhance_image(out, strength=min(1.0, max(0.35, strength)), token=token)
     return out
@@ -338,13 +356,13 @@ def _step_adjust(rgba: np.ndarray, params: dict[str, Any]) -> np.ndarray:
         from lasercraft.raster.adjustments import apply_adjustment
 
         return apply_adjustment(rgba, adj_kind, adj_params)
-    except Exception:
+    except ImportError:
         pass
 
-    # Lightweight built-in fallback for common adjustments
+    # Lightweight built-in fallback if adjustments module unavailable
     out = rgba.copy()
     rgb = out[:, :, :3].astype(np.float32)
-    if adj_kind == "brightness_contrast":
+    if adj_kind in ("brightness_contrast", "basic"):
         b = float(adj_params.get("brightness", 0.0))
         c = float(adj_params.get("contrast", 0.0))
         factor = (100.0 + c) / 100.0
@@ -376,27 +394,18 @@ def _step_auto_trim(rgba: np.ndarray, params: dict[str, Any]) -> np.ndarray:
     return padded
 
 
-def _floyd_steinberg(gray: np.ndarray) -> np.ndarray:
-    arr = gray.astype(np.float32).copy()
-    h, w = arr.shape
-    for y in range(h):
-        for x in range(w):
-            old = arr[y, x]
-            new = 255.0 if old >= 128.0 else 0.0
-            arr[y, x] = new
-            err = old - new
-            if x + 1 < w:
-                arr[y, x + 1] += err * (7.0 / 16.0)
-            if y + 1 < h:
-                if x > 0:
-                    arr[y + 1, x - 1] += err * (3.0 / 16.0)
-                arr[y + 1, x] += err * (5.0 / 16.0)
-                if x + 1 < w:
-                    arr[y + 1, x + 1] += err * (1.0 / 16.0)
-    return np.clip(arr, 0, 255).astype(np.uint8)
+def _floyd_steinberg(gray: np.ndarray, threshold: int = 128) -> np.ndarray:
+    """Fast C-accelerated Floyd-Steinberg error diffusion via Pillow."""
+    from PIL import Image
+
+    shifted = np.clip(gray.astype(np.float32) + (128.0 - float(threshold)), 0.0, 255.0).astype(np.uint8)
+    dithered = Image.fromarray(shifted, mode="L").convert("1", dither=Image.Dither.FLOYDSTEINBERG)
+    return np.array(dithered, dtype=np.uint8) * 255
 
 
-def _step_laser_prep(rgba: np.ndarray, params: dict[str, Any]) -> np.ndarray:
+def _step_laser_prep(rgba: np.ndarray, params: dict[str, Any], token: CancelToken | None = None) -> np.ndarray:
+    if token is not None:
+        token.check()
     method = str(params.get("method", "otsu")).lower()
     threshold = int(np.clip(params.get("threshold", 128), 0, 255))
     invert = bool(params.get("invert", False))
@@ -409,9 +418,10 @@ def _step_laser_prep(rgba: np.ndarray, params: dict[str, Any]) -> np.ndarray:
     if method == "threshold":
         _, res = cv2.threshold(gray, threshold, 255, cv2.THRESH_BINARY)
     elif method == "adaptive":
-        res = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 15, 5)
+        c_off = float((128 - threshold) / 8.0) + 4.0
+        res = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 15, c_off)
     elif method == "floyd_steinberg":
-        res = _floyd_steinberg(gray)
+        res = _floyd_steinberg(gray, threshold=threshold)
     elif method == "edge":
         edges = cv2.Canny(gray, max(10, threshold // 2), min(255, threshold + 40))
         res = 255 - edges
@@ -454,31 +464,43 @@ def _fallback_trace_svg(rgba: np.ndarray, params: dict[str, Any]) -> str:
     )
 
 
-def _step_trace_svg(rgba: np.ndarray, params: dict[str, Any]) -> str:
+def _step_trace_svg(rgba: np.ndarray, params: dict[str, Any], token: CancelToken | None = None) -> str:
+    if token is not None:
+        token.check()
     try:
-        from lasercraft.vector.tracing import TraceParams, trace_image_to_svg
+        from lasercraft.vector.tracing import TraceParams, trace_image
 
         valid = {f.name for f in dataclasses.fields(TraceParams)}
         kw = {k: v for k, v in params.items() if k in valid}
+        # Map legacy preset mode names cleanly
+        if kw.get("mode") == "bw":
+            kw["mode"] = "outlines"
+        elif kw.get("mode") == "color":
+            kw["mode"] = "multicolor"
         trace_params = TraceParams(**kw)
-        svg_text, _ = trace_image_to_svg(rgba, trace_params)
+        _layers, svg_text, _stats = trace_image(rgba, trace_params, token=token)
         return svg_text
-    except Exception:
+    except Cancelled:
+        raise
+    except ImportError:
         return _fallback_trace_svg(rgba, params)
 
 
 # ----------------------------------------------------------------------------
 # Batch execution engine
 # ----------------------------------------------------------------------------
-def _unique_path(path: str) -> str:
+def _unique_path(path: str, used: set[str] | None = None) -> str:
     """Return a non-colliding path by appending ``_1``, ``_2``, ... before the extension."""
-    if not os.path.exists(path):
+    used_set = used or set()
+    key = os.path.normcase(os.path.abspath(path))
+    if not os.path.exists(path) and key not in used_set:
         return path
     stem, ext = os.path.splitext(path)
     idx = 1
     while True:
         candidate = f"{stem}_{idx}{ext}"
-        if not os.path.exists(candidate):
+        ckey = os.path.normcase(os.path.abspath(candidate))
+        if not os.path.exists(candidate) and ckey not in used_set:
             return candidate
         idx += 1
 
@@ -521,6 +543,7 @@ def run_batch(
             except ValueError:
                 base_root = None
 
+    written_paths: set[str] = set()
     for idx, input_path in enumerate(files):
         if token is not None:
             token.check()
@@ -543,18 +566,23 @@ def run_batch(
                 p = step.params or {}
                 if kind == "remove_bg":
                     rgba = _step_remove_bg(rgba, p, token)
+                    svg_content = None
                 elif kind == "resize":
                     rgba = _step_resize(rgba, p)
+                    svg_content = None
                 elif kind == "enhance":
                     rgba = _step_enhance(rgba, p, token)
+                    svg_content = None
                 elif kind == "adjust":
                     rgba = _step_adjust(rgba, p)
                 elif kind == "auto_trim":
                     rgba = _step_auto_trim(rgba, p)
+                    svg_content = None
                 elif kind == "laser_prep":
-                    rgba = _step_laser_prep(rgba, p)
+                    rgba = _step_laser_prep(rgba, p, token=token)
+                    svg_content = None
                 elif kind == "trace_svg":
-                    svg_content = _step_trace_svg(rgba, p)
+                    svg_content = _step_trace_svg(rgba, p, token=token)
                     item_export.format = "SVG"
                 elif kind == "convert":
                     if "format" in p and p["format"]:
@@ -566,13 +594,17 @@ def run_batch(
                 token.check()
 
             h, w = rgba.shape[:2]
+            out_w, out_h = w, h
+            if item_export.resize_enabled and (item_export.width > 0 or item_export.height > 0):
+                out_w, out_h = compute_target_size(w, h, item_export.width, item_export.height, item_export.keep_aspect)
+
             stem = os.path.splitext(filename)[0]
             out_name = format_output_name(
                 item_export.naming_template,
                 stem=stem,
                 fmt=item_export.format,
-                width=w,
-                height=h,
+                width=out_w,
+                height=out_h,
                 index=idx + 1,
             )
 
@@ -584,8 +616,13 @@ def run_batch(
             os.makedirs(target_dir, exist_ok=True)
 
             out_path = os.path.join(target_dir, out_name)
-            if not overwrite:
-                out_path = _unique_path(out_path)
+            out_key = os.path.normcase(os.path.abspath(out_path))
+            in_key = os.path.normcase(os.path.abspath(input_path))
+            # Always prevent intra-batch silent overwrites and accidental in-place source overwrite when overwrite=False
+            if (not overwrite) or (out_key in written_paths) or (out_key == in_key and not overwrite):
+                out_path = _unique_path(out_path, written_paths)
+                out_key = os.path.normcase(os.path.abspath(out_path))
+            written_paths.add(out_key)
 
             info = export_image(rgba, out_path, item_export, metadata=meta, svg_content=svg_content)
             elapsed = time.perf_counter() - t0

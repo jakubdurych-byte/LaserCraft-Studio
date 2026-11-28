@@ -309,11 +309,11 @@ def _classical_salient_mask(rgba: np.ndarray, bbox: tuple[int, int, int, int] | 
 
     if bbox is not None:
         bx, by, bw, bh = bbox
-        rx = max(0, min(sw - 2, int(round(bx * scale))))
-        ry = max(0, min(sh - 2, int(round(by * scale))))
-        rw = max(2, min(sw - rx - 1, int(round(bw * scale))))
-        rh = max(2, min(sh - ry - 1, int(round(bh * scale))))
-        rect = (rx, ry, rw, rh)
+        x0 = max(0, min(sw - 2, int(round(bx * scale))))
+        y0 = max(0, min(sh - 2, int(round(by * scale))))
+        x1 = max(x0 + 2, min(sw - 1, int(round((bx + bw) * scale))))
+        y1 = max(y0 + 2, min(sh - 1, int(round((by + bh) * scale))))
+        rect = (x0, y0, x1 - x0, y1 - y0)
     else:
         margin_x = max(1, int(sw * 0.06))
         margin_y = max(1, int(sh * 0.06))
@@ -361,21 +361,23 @@ def ai_remove_background(
     src = _ensure_rgba(rgba)
     _emit(progress, 0.1, f"Preparing AI background removal ({mode})...")
 
-    # Try lasercraft.raster.cutout lazily first
-    try:
-        from lasercraft.raster.cutout import remove_background_ai
+    # Try lasercraft.raster.cutout lazily first (respecting mode & never swallowing Cancelled)
+    if mode != "fast":
+        try:
+            from lasercraft.raster.cutout import CutoutOptions, remove_background_ai
 
-        _check(token)
-        _emit(progress, 0.25, "Running AI cutout engine...")
-        out = remove_background_ai(src, progress=progress, token=token)
-        out = _ensure_rgba(out)
-        _emit(progress, 1.0, "Background removed")
-        return out
-    except ImportError:
-        pass
-    except Exception:
-        # Fall back cleanly to built-in ONNX/classical pipeline
-        pass
+            _check(token)
+            opts = CutoutOptions(mode=mode if mode in ("general", "portrait", "product", "animal", "object") else "general")
+            out = remove_background_ai(src, options=opts, progress=progress, token=token)
+            out = _ensure_rgba(out)
+            _emit(progress, 1.0, "Background removed")
+            return out
+        except Cancelled:
+            raise
+        except ImportError:
+            pass
+        except Exception:
+            pass
 
     _check(token)
     mask: np.ndarray | None = None
@@ -447,9 +449,10 @@ def ai_enhance_image(
 
     _emit(progress, 0.15, "Balancing white point and exposure...")
     rgb = src[:, :, :3].astype(np.float32)
+    opaque = src[:, :, 3] > 16
 
-    # Gentle gray-world white balance with clamped gains to avoid color shift
-    means = rgb.mean(axis=(0, 1)) + 1e-6
+    # Gentle gray-world white balance over opaque pixels to avoid transparent-pixel color shift
+    means = (rgb[opaque].mean(axis=0) if np.any(opaque) else rgb.mean(axis=(0, 1))) + 1e-6
     gray_mean = float(means.mean())
     gains = np.clip(gray_mean / means, 0.85, 1.18)
     wb = np.clip(rgb * gains[None, None, :], 0, 255).astype(np.uint8)
@@ -499,11 +502,14 @@ def ai_restore_image(
 
     _check(token)
     _emit(progress, 0.45, "Correcting color cast...")
-    # Per-channel robust percentile stretch (1%..99%) to neutralize faded/yellowed casts
+    opaque = src[:, :, 3] > 16
+    has_opaque = bool(np.any(opaque))
+    # Per-channel robust percentile stretch (1%..99%) over opaque pixels to neutralize faded casts
     restored = np.empty_like(cleaned, dtype=np.float32)
     for c in range(3):
         ch = cleaned[:, :, c].astype(np.float32)
-        lo, hi = np.percentile(ch, (1.0, 99.0))
+        sample = ch[opaque] if has_opaque else ch
+        lo, hi = np.percentile(sample, (1.0, 99.0))
         if hi - lo > 8.0:
             ch = (ch - lo) * (255.0 / (hi - lo))
         restored[:, :, c] = np.clip(ch, 0, 255)
@@ -513,8 +519,10 @@ def ai_restore_image(
     _emit(progress, 0.75, "Restoring dynamic range and detail...")
     # Neutralize residual LAB a/b cast slightly and lift midtone contrast
     lab = cv2.cvtColor(restored_u8, cv2.COLOR_RGB2LAB).astype(np.float32)
-    a_shift = (lab[:, :, 1].mean() - 128.0) * 0.35
-    b_shift = (lab[:, :, 2].mean() - 128.0) * 0.35
+    a_mean = float(lab[:, :, 1][opaque].mean()) if has_opaque else float(lab[:, :, 1].mean())
+    b_mean = float(lab[:, :, 2][opaque].mean()) if has_opaque else float(lab[:, :, 2].mean())
+    a_shift = (a_mean - 128.0) * 0.35
+    b_shift = (b_mean - 128.0) * 0.35
     lab[:, :, 1] = np.clip(lab[:, :, 1] - a_shift, 0, 255)
     lab[:, :, 2] = np.clip(lab[:, :, 2] - b_shift, 0, 255)
     lab_u8 = lab.astype(np.uint8)
@@ -556,11 +564,14 @@ def ai_super_resolution(
         out = _ensure_rgba(out)
         _emit(progress, 1.0, f"Upscaled {factor}x")
         return out
+    except Cancelled:
+        raise
     except ImportError:
         pass
     except Exception:
         pass
 
+    _check(token)
     if factor == 1:
         _emit(progress, 1.0, "Scale is 1x")
         return src
@@ -634,9 +645,9 @@ def ai_auto_cleanup(
         fg_bin = (alpha > 0).astype(np.uint8)
         num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(fg_bin, connectivity=8)
         min_area = max(4, int(alpha.size * 0.00005))
-        for lbl in range(1, num_labels):
-            if stats[lbl, cv2.CC_STAT_AREA] < min_area:
-                alpha[labels == lbl] = 0
+        keep = stats[:, cv2.CC_STAT_AREA] >= min_area
+        keep[0] = False
+        alpha[~keep[labels]] = 0
 
     out = np.empty_like(src)
     out[:, :, :3] = clean_rgb
@@ -689,12 +700,12 @@ def ai_sketch_to_line_art(
 
     _check(token)
     _emit(progress, 0.7, "Removing speckles and smoothing strokes...")
-    # Remove tiny noise specks via connected components
+    # Remove tiny noise specks via vectorized connected-components LUT
     num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
     min_speck = max(2, int(2 + (clean / 100.0) * 18))
-    for lbl in range(1, num_labels):
-        if stats[lbl, cv2.CC_STAT_AREA] < min_speck:
-            ink[labels == lbl] = 0
+    keep = stats[:, cv2.CC_STAT_AREA] >= min_speck
+    keep[0] = False
+    ink[~keep[labels]] = 0
 
     # Morphological thickness adjustment & smoothing
     if thick > 1:
@@ -746,12 +757,23 @@ def ai_photo_to_illustration(
     else:
         samples = flat
 
-    criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 20, 1.0)
-    _, _, centers = cv2.kmeans(samples, k, None, criteria, 3, cv2.KMEANS_PP_CENTERS)
-    # Assign full image to nearest center
-    dists = np.linalg.norm(flat[:, None, :] - centers[None, :, :], axis=2)
-    nearest = np.argmin(dists, axis=1)
-    quantized = np.clip(centers[nearest].reshape(h, w, 3), 0, 255).astype(np.uint8)
+    k_eff = min(k, samples.shape[0])
+    if k_eff < 2:
+        quantized = smooth.copy()
+    else:
+        criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 20, 1.0)
+        _, _, centers = cv2.kmeans(samples, k_eff, None, criteria, 3, cv2.KMEANS_PP_CENTERS)
+        # Chunked nearest-center assignment (prevents multi-GB allocation on large photos)
+        n_pix = flat.shape[0]
+        nearest = np.empty(n_pix, dtype=np.int32)
+        chunk_sz = 150_000
+        for start in range(0, n_pix, chunk_sz):
+            _check(token)
+            end = min(n_pix, start + chunk_sz)
+            diff = flat[start:end, None, :] - centers[None, :, :]
+            sq_dists = np.einsum("ijk,ijk->ij", diff, diff)
+            nearest[start:end] = np.argmin(sq_dists, axis=1)
+        quantized = np.clip(centers[nearest].reshape(h, w, 3), 0, 255).astype(np.uint8)
 
     _check(token)
     _emit(progress, 0.75, "Drawing crisp ink outlines...")
@@ -852,9 +874,10 @@ def ai_segment_regions(
 
     # Blend 60% colorized regions with 40% original for visual clarity
     blended = cv2.addWeighted(src[:, :, :3], 0.4, preview_rgb, 0.6, 0)
-    # Highlight region boundaries in dark ink
-    edges = cv2.Canny((label_map * (255 // max(1, k_eff))).astype(np.uint8), 30, 90)
-    blended[edges > 0] = (20, 20, 20)
+    # Highlight ALL region boundaries via morphological gradient (works for every k_eff up to 16)
+    k3 = np.ones((3, 3), dtype=np.uint8)
+    edges = cv2.dilate(label_map, k3) != cv2.erode(label_map, k3)
+    blended[edges] = (20, 20, 20)
 
     preview = src.copy()
     preview[:, :, :3] = blended
@@ -890,7 +913,7 @@ def ai_vector_assist(
     if st == "sketch":
         prepped = ai_sketch_to_line_art(src, thickness=1, clean_level=55, progress=None, token=token)
         params: dict[str, Any] = {
-            "mode": "bw",
+            "mode": "sketch",
             "threshold": 128,
             "noise_filter": 3,
             "smoothing": 0.65,
@@ -904,7 +927,7 @@ def ai_vector_assist(
         prepped = np.zeros_like(cut)
         prepped[:, :, 3] = bin_a
         params = {
-            "mode": "bw",
+            "mode": "silhouette",
             "threshold": 128,
             "noise_filter": 4,
             "smoothing": 0.75,
@@ -922,7 +945,7 @@ def ai_vector_assist(
         prepped[:, :, 2] = otsu
         prepped[:, :, 3] = src[:, :, 3]
         params = {
-            "mode": "bw",
+            "mode": "outlines",
             "threshold": 128,
             "noise_filter": 4,
             "smoothing": 0.7,
@@ -932,24 +955,24 @@ def ai_vector_assist(
     elif st == "photo":
         prepped = ai_photo_to_illustration(src, num_colors=8, edge_strength=0.45, progress=None, token=token)
         params = {
-            "mode": "color",
+            "mode": "photo_simplify",
             "threshold": 128,
             "noise_filter": 5,
             "smoothing": 0.6,
             "stroke_width": 0.5,
-            "color_layers": 8,
+            "num_colors": 8,
             "invert": False,
         }
     else:  # "logo" (default)
         cleaned = ai_auto_cleanup(src, progress=None, token=token)
         prepped = ai_photo_to_illustration(cleaned, num_colors=6, edge_strength=0.2, progress=None, token=token)
         params = {
-            "mode": "color",
+            "mode": "logo",
             "threshold": 128,
             "noise_filter": 3,
             "smoothing": 0.8,
             "stroke_width": 0.5,
-            "color_layers": 6,
+            "num_colors": 6,
             "invert": False,
         }
 

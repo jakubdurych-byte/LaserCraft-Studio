@@ -15,24 +15,37 @@ from .document import DocState, Document
 class HistoryEntry:
     label: str
     state: DocState
+    entry_id: int = 0
 
 
 class History:
     def __init__(self, max_steps: int = 80, max_bytes: int = 1_500_000_000) -> None:
         self.entries: list[HistoryEntry] = []
         self.index: int = -1
-        self.max_steps = max_steps
+        self.max_steps = max(2, int(max_steps))
         self.max_bytes = max_bytes
+        self._next_id: int = 1
+
+    def _alloc_id(self) -> int:
+        eid = self._next_id
+        self._next_id += 1
+        return eid
+
+    @property
+    def current_entry_id(self) -> int | None:
+        if 0 <= self.index < len(self.entries):
+            return self.entries[self.index].entry_id
+        return None
 
     # ------------------------------------------------------------------
     def reset(self, doc: Document, label: str = "Open") -> None:
-        self.entries = [HistoryEntry(label, doc.snapshot())]
+        self.entries = [HistoryEntry(label, doc.snapshot(), self._alloc_id())]
         self.index = 0
 
     def push(self, doc: Document, label: str) -> None:
         """Record the document's *current* state as a new step after the current index."""
         del self.entries[self.index + 1:]
-        self.entries.append(HistoryEntry(label, doc.snapshot()))
+        self.entries.append(HistoryEntry(label, doc.snapshot(), self._alloc_id()))
         self.index = len(self.entries) - 1
         self._enforce_limits()
 

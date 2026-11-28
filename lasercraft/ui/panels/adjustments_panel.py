@@ -85,7 +85,7 @@ class AdjustmentsPanel(PanelPage):
             s_fx.addWidget(w)
         self.chk_bw.toggled.connect(self._commit_thresh)
         self.sl_thresh.valueChanged.connect(self._preview_thresh)
-        self.sl_thresh.valueCommitted.connect(lambda _v: self._commit("Threshold"))
+        self.sl_thresh.valueCommitted.connect(self._commit_thresh_slider)
         self.chk_adapt.toggled.connect(self._commit_thresh)
         self.chk_trans_w.toggled.connect(self._commit_thresh)
         self.sl_poster.valueChanged.connect(lambda v: self._set_adj("posterize", {"levels": int(v)} if v >= 2 else None))
@@ -128,7 +128,7 @@ class AdjustmentsPanel(PanelPage):
         if self._syncing or not self.ctrl:
             return
         lyr = self._active_raster()
-        if not lyr or lyr.locked:
+        if not lyr or self.ctrl.doc.is_effectively_locked(lyr):
             return
         existing = self._find_entry(lyr, kind)
         if params is None or (kind == "sharpen" and params.get("amount", 0) <= 0) or (
@@ -150,7 +150,14 @@ class AdjustmentsPanel(PanelPage):
     def _commit(self, label: str) -> None:
         if self._syncing or not self.ctrl:
             return
+        lyr = self._active_raster()
+        if not lyr or self.ctrl.doc.is_effectively_locked(lyr):
+            return
         self.ctrl.commit(label, structure=False)
+
+    def _commit_thresh_slider(self, *_args) -> None:
+        if self.chk_bw.isChecked():
+            self._commit("Threshold")
 
     def _preview_basic(self, *_args) -> None:
         p = {
@@ -192,7 +199,7 @@ class AdjustmentsPanel(PanelPage):
 
     def _reset_all(self) -> None:
         lyr = self._active_raster()
-        if not lyr or not self.ctrl:
+        if not lyr or not self.ctrl or self.ctrl.doc.is_effectively_locked(lyr):
             return
         with self.ctrl.edit("Reset Adjustments", structure=False):
             lyr.adjustments.clear()
@@ -200,17 +207,20 @@ class AdjustmentsPanel(PanelPage):
 
     def _bake(self) -> None:
         lyr = self._active_raster()
-        if not lyr or not self.ctrl or not lyr.adjustments:
+        if not lyr or not self.ctrl or not lyr.adjustments or self.ctrl.doc.is_effectively_locked(lyr):
             return
         with self.ctrl.edit("Bake Adjustments", structure=False):
             lyr.image = lyr.rendered().copy()
+            lyr.mask = None
             lyr.adjustments.clear()
         self.refresh()
 
     def refresh(self, *_args) -> None:
         self._syncing = True
         lyr = self._active_raster()
-        self.setEnabled(lyr is not None)
+        editable = lyr is not None and self.ctrl is not None and not self.ctrl.doc.is_effectively_locked(lyr)
+        if self.widget() is not None:
+            self.widget().setEnabled(editable)
         if lyr:
             b = (self._find_entry(lyr, "basic") or AdjustmentEntry("basic")).params
             self.sl_bright.setValue(b.get("brightness", 0))
@@ -245,6 +255,10 @@ class AdjustmentsPanel(PanelPage):
                 self.sl_thresh.setValue(th.params.get("value", 140))
                 self.chk_adapt.setChecked(bool(th.params.get("adaptive", False)))
                 self.chk_trans_w.setChecked(bool(th.params.get("transparent_white", False)))
+            else:
+                self.sl_thresh.setValue(140)
+                self.chk_adapt.setChecked(False)
+                self.chk_trans_w.setChecked(False)
             self.sl_poster.setValue((self._find_entry(lyr, "posterize") or AdjustmentEntry("posterize")).params.get("levels", 0))
             self.sl_sepia.setValue((self._find_entry(lyr, "sepia") or AdjustmentEntry("sepia")).params.get("strength", 0))
             self.chk_gray.setChecked(self._find_entry(lyr, "grayscale") is not None)

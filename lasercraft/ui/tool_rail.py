@@ -5,12 +5,13 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from PyQt6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter, QPolygonF
+from PyQt6.QtGui import QColor, QGuiApplication, QPainter, QPolygonF
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
     QMenu,
+    QScrollArea,
     QSizePolicy,
     QToolButton,
     QVBoxLayout,
@@ -35,6 +36,7 @@ class _ToolFlyoutPopup(QFrame):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self.setObjectName("ToolFlyout")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(6, 6, 6, 6)
@@ -147,15 +149,41 @@ class StudioToolRail(QWidget):
         self._catalog: dict[str, dict[str, str]] = {}
         self._active_tool: str = "vec_select"
         self._group_active: dict[str, str] = {}
-        self._slot_buttons: list[tuple[_ToolGroupButton, str, list[str]]] = []
+        self._slot_buttons: list[tuple[_ToolGroupButton, str, str, list[str]]] = []
         self._flyout: _ToolFlyoutPopup | None = None
 
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._show_context_menu)
 
-        self._lay = QVBoxLayout(self)
-        self._lay.setContentsMargins(5, 8, 5, 8)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 6)
+        outer.setSpacing(2)
+
+        self._scroll = QScrollArea(self)
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll.setStyleSheet("background: transparent;")
+
+        self._body = QWidget()
+        self._body.setStyleSheet("background: transparent;")
+        self._lay = QVBoxLayout(self._body)
+        self._lay.setContentsMargins(5, 8, 5, 4)
         self._lay.setSpacing(3)
+        self._scroll.setWidget(self._body)
+        outer.addWidget(self._scroll, 1)
+
+        # Bottom compact "Customize" button pinned cleanly below scroll area
+        self._btn_cfg = QToolButton(self)
+        self._btn_cfg.setObjectName("Flat")
+        self._btn_cfg.setIcon(icons.icon("more"))
+        self._btn_cfg.setIconSize(QSize(14, 14))
+        self._btn_cfg.setFixedSize(28, 24)
+        self._btn_cfg.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_cfg.setToolTip("Customize Tool Rail...")
+        self._btn_cfg.clicked.connect(self.customizeRequested.emit)
+        outer.addWidget(self._btn_cfg, 0, Qt.AlignmentFlag.AlignHCenter)
 
     def set_catalog(self, catalog: dict[str, dict[str, str]]) -> None:
         self._catalog = catalog
@@ -173,10 +201,11 @@ class StudioToolRail(QWidget):
         mode = display_mode if display_mode is not None else p.toolbar_display_mode
         ic_sz = icon_size if icon_size is not None else p.toolbar_icon_size
         btn_sz = button_size if button_size is not None else p.toolbar_button_size
+        eff_items = items if items is not None else p.toolbar_items
         use_grouped = (
             grouped
             if grouped is not None
-            else (p.grouped_toolbar and mode == "icons_only" and (items is None or items == preferences.DEFAULT_TOOLBAR_ITEMS))
+            else (p.grouped_toolbar and mode == "icons_only" and eff_items == preferences.DEFAULT_TOOLBAR_ITEMS)
         )
 
         # Clear existing layout cleanly (detach immediately so old buttons never linger at 0,0!)
@@ -188,6 +217,7 @@ class StudioToolRail(QWidget):
                 w.setParent(None)
                 w.deleteLater()
         self._slot_buttons.clear()
+        self._btn_cfg.setIcon(icons.icon("more"))
 
         if use_grouped:
             self.setFixedWidth(max(44, btn_sz + 10))
@@ -200,6 +230,7 @@ class StudioToolRail(QWidget):
                     self._lay.addSpacing(3)
                     continue
                 gid = grp["id"]
+                glabel = grp["label"]
                 tids = [t for t in grp["tools"] if t in self._catalog]
                 if not tids:
                     continue
@@ -208,16 +239,16 @@ class StudioToolRail(QWidget):
                     cur_tid = tids[0]
                 self._group_active[gid] = cur_tid
 
-                btn = _ToolGroupButton(has_group=len(tids) > 1, parent=self)
+                btn = _ToolGroupButton(has_group=len(tids) > 1, parent=self._body)
                 btn.setFixedSize(btn_sz, btn_sz)
                 btn.setIconSize(QSize(ic_sz, ic_sz))
-                self._bind_button(btn, cur_tid, grp["label"], tids)
+                self._bind_button(btn, cur_tid, glabel, tids)
                 btn.clicked.connect(lambda _=False, g=gid: self._select_group_tool(g))
-                btn.flyoutRequested.connect(lambda b=btn, gl=grp["label"], ts=tids, g=gid: self._open_flyout(b, gl, ts, g))
+                btn.flyoutRequested.connect(lambda b=btn, gl=glabel, ts=tids, g=gid: self._open_flyout(b, gl, ts, g))
                 self._lay.addWidget(btn, 0, Qt.AlignmentFlag.AlignHCenter)
-                self._slot_buttons.append((btn, gid, tids))
+                self._slot_buttons.append((btn, gid, glabel, tids))
         else:
-            tokens = items if items is not None else p.toolbar_items
+            tokens = eff_items
             self.setFixedWidth(138 if mode == "icons_and_labels" else max(44, btn_sz + 10))
             for tok in tokens:
                 if tok == "---":
@@ -230,7 +261,7 @@ class StudioToolRail(QWidget):
                     lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
                     self._lay.addWidget(lbl)
                 elif tok in self._catalog:
-                    btn = _ToolGroupButton(has_group=False, parent=self)
+                    btn = _ToolGroupButton(has_group=False, parent=self._body)
                     btn.setIconSize(QSize(ic_sz, ic_sz))
                     if mode == "icons_and_labels":
                         btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
@@ -242,21 +273,9 @@ class StudioToolRail(QWidget):
                     self._bind_button(btn, tok, "", [tok], show_text=(mode == "icons_and_labels"))
                     btn.clicked.connect(lambda _=False, t=tok: self.toolSelected.emit(t))
                     self._lay.addWidget(btn)
-                    self._slot_buttons.append((btn, tok, [tok]))
+                    self._slot_buttons.append((btn, tok, "", [tok]))
 
         self._lay.addStretch(1)
-
-        # Bottom compact "Customize" button
-        btn_cfg = QToolButton()
-        btn_cfg.setObjectName("Flat")
-        btn_cfg.setIcon(icons.icon("more"))
-        btn_cfg.setIconSize(QSize(14, 14))
-        btn_cfg.setFixedSize(28, 24)
-        btn_cfg.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_cfg.setToolTip("Customize Tool Rail...")
-        btn_cfg.clicked.connect(self.customizeRequested.emit)
-        self._lay.addWidget(btn_cfg, 0, Qt.AlignmentFlag.AlignHCenter)
-
         self.set_active_tool(self._active_tool)
 
     def _bind_button(
@@ -272,7 +291,11 @@ class StudioToolRail(QWidget):
         if show_text:
             btn.setText(escape_amp(info["name"]))
         sc = f" ({info['shortcut']})" if info.get("shortcut") else ""
-        extra = f"\nHold or right-click for {len(tids)} {grp_label.lower()} tools" if len(tids) > 1 else ""
+        if len(tids) > 1:
+            gword = f"{grp_label.lower()} " if grp_label else ""
+            extra = f"\nHold or right-click for {len(tids)} {gword}tools"
+        else:
+            extra = ""
         btn.setToolTip(f"{info.get('tooltip') or info['name']}{sc}{extra}")
 
     def _select_group_tool(self, gid: str) -> None:
@@ -281,10 +304,23 @@ class StudioToolRail(QWidget):
             self.toolSelected.emit(tid)
 
     def _open_flyout(self, anchor: _ToolGroupButton, grp_label: str, tids: list[str], gid: str) -> None:
+        if self._flyout is not None:
+            try:
+                self._flyout.close()
+            except RuntimeError:
+                pass
         pop = _ToolFlyoutPopup(grp_label, tids, self._catalog, self._active_tool, parent=self)
         pop.toolPicked.connect(lambda t: self._on_flyout_picked(gid, t))
+        pop.destroyed.connect(lambda: setattr(self, "_flyout", None) if self._flyout is pop else None)
         self._flyout = pop
+        pop.adjustSize()
         pos = anchor.mapToGlobal(QPoint(anchor.width() + 6, -4))
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            x = max(avail.left() + 4, min(pos.x(), avail.right() - pop.width() - 4))
+            y = max(avail.top() + 4, min(pos.y(), avail.bottom() - pop.height() - 4))
+            pos = QPoint(x, y)
         pop.move(pos)
         pop.show()
 
@@ -294,11 +330,11 @@ class StudioToolRail(QWidget):
 
     def set_active_tool(self, tool_id: str) -> None:
         self._active_tool = tool_id
-        for btn, gid, tids in self._slot_buttons:
+        for btn, gid, glabel, tids in self._slot_buttons:
             in_slot = tool_id in tids
             if in_slot and len(tids) > 1:
                 self._group_active[gid] = tool_id
-                self._bind_button(btn, tool_id, "", tids, show_text=(btn.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextBesideIcon))
+                self._bind_button(btn, tool_id, glabel, tids, show_text=(btn.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextBesideIcon))
             btn.setChecked(in_slot)
 
     def _show_context_menu(self, pos) -> None:

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Callable
 
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPen
+from PyQt6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPen
 from PyQt6.QtWidgets import (
     QButtonGroup,
+    QCheckBox,
     QColorDialog,
     QComboBox,
     QDoubleSpinBox,
@@ -131,6 +133,7 @@ class SliderRow(QWidget):
         super().__init__(parent)
         self._scale = 10**decimals
         self._default = value
+        self._last_committed = float(value)
         self._search_text = label.lower()
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 1, 0, 2)
@@ -177,14 +180,20 @@ class SliderRow(QWidget):
             self.setToolTip(f"{label} — double-click to reset")
 
         self.slider.valueChanged.connect(self._on_slider)
-        self.slider.sliderReleased.connect(lambda: self.valueCommitted.emit(self.value()))
+        self.slider.sliderReleased.connect(self._commit_if_changed)
         self.spin.valueChanged.connect(self._on_spin)
-        self.spin.editingFinished.connect(lambda: self.valueCommitted.emit(self.value()))
+        self.spin.editingFinished.connect(self._commit_if_changed)
         self.setValue(value)
+
+    def _commit_if_changed(self) -> None:
+        val = self.value()
+        if abs(val - self._last_committed) > 1e-9:
+            self._last_committed = val
+            self.valueCommitted.emit(val)
 
     def _reset_and_commit(self) -> None:
         self.reset()
-        self.valueCommitted.emit(self._default)
+        self._commit_if_changed()
 
     def _on_slider(self, v: int) -> None:
         val = v / self._scale
@@ -193,7 +202,7 @@ class SliderRow(QWidget):
         self.spin.blockSignals(False)
         self.valueChanged.emit(val)
         if not self.slider.isSliderDown():
-            self.valueCommitted.emit(val)
+            self._commit_if_changed()
 
     def _on_spin(self, val: float) -> None:
         self.slider.blockSignals(True)
@@ -214,14 +223,20 @@ class SliderRow(QWidget):
         self.slider.setValue(int(round(v * self._scale)))
         self.spin.blockSignals(False)
         self.slider.blockSignals(False)
+        self._last_committed = self.spin.value()
 
     def reset(self) -> None:
-        self.setValue(self._default)
+        self.spin.blockSignals(True)
+        self.slider.blockSignals(True)
+        self.spin.setValue(self._default)
+        self.slider.setValue(int(round(self._default * self._scale)))
+        self.spin.blockSignals(False)
+        self.slider.blockSignals(False)
         self.valueChanged.emit(self._default)
 
     def mouseDoubleClickEvent(self, event) -> None:
         self.reset()
-        self.valueCommitted.emit(self._default)
+        self._commit_if_changed()
 
 
 # ======================================================================
@@ -357,6 +372,7 @@ class ColorInspectorWidget(QWidget):
         super().__init__(parent)
         self._syncing = False
         self._hex = theme.sanitize_hex(color, "#7c5cff")
+        self._h, self._s, self._v = theme.hex_to_hsv(self._hex)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -418,10 +434,38 @@ class ColorInspectorWidget(QWidget):
     def color(self) -> str:
         return self._hex
 
+    def _apply_hsv(self, h: float, s: float, v: float, emit: bool) -> None:
+        self._h = float(h) % 360.0
+        self._s = max(0.0, min(100.0, float(s)))
+        self._v = max(0.0, min(100.0, float(v)))
+        self._hex = theme.hsv_to_hex(self._h, self._s, self._v)
+        r, g, b = theme.hex_to_rgb(self._hex)
+        self._syncing = True
+        self.sv.set_hsv(self._h, self._s, self._v)
+        self.hue.set_hue(self._h)
+        self.ed_hex.setText(self._hex.upper())
+        self.sp_r.setValue(r)
+        self.sp_g.setValue(g)
+        self.sp_b.setValue(b)
+        self.sp_h.setValue(int(round(self._h)) % 360)
+        self.sp_s.setValue(int(round(self._s)))
+        self.sp_v.setValue(int(round(self._v)))
+        pal = theme.current()
+        self.swatch.setStyleSheet(
+            f"background: {self._hex}; border: 1px solid {pal.border_strong}; border-radius: {max(3, pal.corner_radius - 2)}px;"
+        )
+        self._syncing = False
+        if emit:
+            self.colorChanged.emit(self._hex)
+
     def setColor(self, hex_color: str, emit: bool = False) -> None:  # noqa: N802
         self._hex = theme.sanitize_hex(hex_color, self._hex)
         r, g, b = theme.hex_to_rgb(self._hex)
         h, s, v = theme.hex_to_hsv(self._hex)
+        # Preserve stored hue when color is achromatic (white/gray/black)
+        if s <= 1e-4 or v <= 1e-4:
+            h = self._h
+        self._h, self._s, self._v = h, s, v
         self._syncing = True
         self.sv.set_hsv(h, s, v)
         self.hue.set_hue(h)
@@ -442,11 +486,11 @@ class ColorInspectorWidget(QWidget):
 
     def _on_sv(self, s: float, v: float) -> None:
         if not self._syncing:
-            self.setColor(theme.hsv_to_hex(self.hue._h, s, v), emit=True)
+            self._apply_hsv(self._h, s, v, emit=True)
 
     def _on_hue(self, h: float) -> None:
         if not self._syncing:
-            self.setColor(theme.hsv_to_hex(h, self.sv._s, self.sv._v), emit=True)
+            self._apply_hsv(h, self._s, self._v, emit=True)
 
     def _on_hex_edited(self) -> None:
         if self._syncing:
@@ -454,7 +498,7 @@ class ColorInspectorWidget(QWidget):
         txt = self.ed_hex.text().strip()
         if not txt.startswith("#"):
             txt = "#" + txt
-        if theme.is_valid_hex(txt) or (len(txt) == 4 and txt.startswith("#")):
+        if theme.is_valid_hex(txt) or re.fullmatch(r"#[0-9a-fA-F]{3}", txt):
             self.setColor(txt, emit=True)
         else:
             self.ed_hex.setText(self._hex.upper())
@@ -465,7 +509,7 @@ class ColorInspectorWidget(QWidget):
 
     def _on_hsv_spin(self) -> None:
         if not self._syncing:
-            self.setColor(theme.hsv_to_hex(self.sp_h.value(), self.sp_s.value(), self.sp_v.value()), emit=True)
+            self._apply_hsv(self.sp_h.value(), self.sp_s.value(), self.sp_v.value(), emit=True)
 
 
 class ColorButton(QPushButton):
@@ -505,14 +549,15 @@ class ColorButton(QPushButton):
                 f" stop:0.5 {pal.danger}, stop:0.54 {pal.field}, stop:1 {pal.field}); border: 1px solid {pal.border_strong};"
                 f" border-radius: {r}px; min-height: 0px; padding: 0px; }}"
             )
-            self.setToolTip("None (transparent) — right-click to clear")
+            self.setToolTip("None (transparent) — click to pick")
         else:
             self.setStyleSheet(
                 f"QPushButton {{ background: {self._color}; border: 1px solid {pal.border_strong};"
                 f" border-radius: {r}px; min-height: 0px; padding: 0px; }}"
                 f"QPushButton:hover {{ border-color: {pal.accent}; }}"
             )
-            self.setToolTip(self._color.upper())
+            tip = f"{self._color.upper()} — right-click to clear" if self._allow_none else self._color.upper()
+            self.setToolTip(tip)
 
     def _pick(self) -> None:
         initial = QColor(self._color or "#000000")
@@ -540,6 +585,7 @@ class PanelPage(QScrollArea):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self._sections: list[CollapsibleSection] = []
+        self._pre_search_vis: dict[int, bool] | None = None
 
         inner = QWidget()
         inner.setObjectName("Panel")
@@ -562,16 +608,35 @@ class PanelPage(QScrollArea):
     def apply_search_filter(self, query: str) -> None:
         """Filter collapsible sections and child controls by keyword (used by Inspector Search)."""
         q = query.strip().lower()
+        if not q:
+            if self._pre_search_vis is not None:
+                for sec in self._sections:
+                    sec.setVisible(self._pre_search_vis.get(id(sec), True))
+                self._pre_search_vis = None
+            else:
+                for sec in self._sections:
+                    sec.setVisible(True)
+            return
+
+        if self._pre_search_vis is None:
+            self._pre_search_vis = {id(sec): not sec.isHidden() for sec in self._sections}
+
         for sec in self._sections:
-            if not q:
-                sec.setVisible(True)
+            if not self._pre_search_vis.get(id(sec), True):
+                sec.setVisible(False)
                 continue
-            # Check section title and any child label/button/checkbox text
             hay = [sec.title.lower()]
             for lbl in sec.findChildren(QLabel):
                 hay.append(lbl.text().lower())
             for btn in sec.findChildren(QPushButton):
                 hay.append(btn.text().lower())
+            for chk in sec.findChildren(QCheckBox):
+                hay.append(chk.text().lower())
+            for tb in sec.findChildren(QToolButton):
+                hay.append(tb.text().lower())
+                hay.append(tb.toolTip().lower())
+            for cmb in sec.findChildren(QComboBox):
+                hay.append(cmb.currentText().lower())
             matched = any(q in h for h in hay)
             sec.setVisible(matched)
             if matched and not sec.header.isChecked():

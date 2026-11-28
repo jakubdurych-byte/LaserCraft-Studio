@@ -32,8 +32,13 @@ class HandTool(CanvasTool):
     def cursor(self):
         return Qt.CursorShape.ClosedHandCursor if self._dragging else Qt.CursorShape.OpenHandCursor
 
+    def deactivate(self) -> None:
+        self._dragging = False
+
     def mouse_press(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
         if event.button() == Qt.MouseButton.LeftButton:
+            self.canvas._zoom_anim_active = False
+            self.canvas._zoom_timer.stop()
             self._dragging = True
             self._last = event.position()
             self.canvas.setCursor(Qt.CursorShape.ClosedHandCursor)
@@ -43,6 +48,7 @@ class HandTool(CanvasTool):
     def mouse_move(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
         if self._dragging:
             self.canvas._pan += event.position() - self._last
+            self.canvas._target_pan = QPointF(self.canvas._pan)
             self._last = event.position()
             self.canvas.update()
             return True
@@ -87,33 +93,49 @@ class MoveLayerTool(CanvasTool):
     def __init__(self, canvas) -> None:
         super().__init__(canvas)
         self._dragging = False
+        self._layer: RasterLayer | None = None
         self._start_doc = QPointF()
         self._orig_xy = (0, 0)
 
     def cursor(self):
         return Qt.CursorShape.SizeAllCursor
 
+    def _cancel(self) -> None:
+        if self._dragging and self._layer is not None:
+            self._layer.x, self._layer.y = self._orig_xy
+        self._dragging = False
+        self._layer = None
+        self.canvas.update()
+
+    def deactivate(self) -> None:
+        if self._dragging:
+            self._cancel()
+
+    def key_press(self, event: QKeyEvent) -> bool:
+        if event.key() == Qt.Key.Key_Escape and self._dragging:
+            self._cancel()
+            return True
+        return False
+
     def mouse_press(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
         if event.button() != Qt.MouseButton.LeftButton or not self.canvas.doc:
             return False
         lyr = self.canvas.doc.active_raster()
-        if not lyr or lyr.locked:
+        if not lyr or self.canvas.doc.is_effectively_locked(lyr):
             return False
         self._dragging = True
+        self._layer = lyr
         self._start_doc = doc_pt
         self._orig_xy = (lyr.x, lyr.y)
         return True
 
     def mouse_move(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
-        if not self._dragging or not self.canvas.doc:
-            return False
-        lyr = self.canvas.doc.active_raster()
-        if not lyr:
+        if not self._dragging or self._layer is None:
             return False
         dx = int(round(doc_pt.x() - self._start_doc.x()))
         dy = int(round(doc_pt.y() - self._start_doc.y()))
-        lyr.x = self._orig_xy[0] + dx
-        lyr.y = self._orig_xy[1] + dy
+        self._layer.x = self._orig_xy[0] + dx
+        self._layer.y = self._orig_xy[1] + dy
         self.canvas.update()
         return True
 
@@ -121,8 +143,9 @@ class MoveLayerTool(CanvasTool):
         if not self._dragging or not self.canvas.controller:
             return False
         self._dragging = False
-        lyr = self.canvas.doc.active_raster()
-        if lyr and (lyr.x, lyr.y) != self._orig_xy:
+        lyr = self._layer
+        self._layer = None
+        if lyr is not None and (lyr.x, lyr.y) != self._orig_xy:
             self.canvas.controller.commit("Move Layer", structure=False)
         return True
 
@@ -150,11 +173,15 @@ class _BaseSelectionTool(CanvasTool):
     def _commit_mask(self, new_mask: np.ndarray, mods: Qt.KeyboardModifier, label: str) -> None:
         if not self.canvas.controller:
             return
-        from lasercraft.raster.selection import combine_masks
+        from lasercraft.raster.selection import combine_masks, feather_mask
 
+        mask = feather_mask(new_mask, self.feather) if self.feather > 0 else new_mask
         mode = _selection_mode_from_modifiers(mods, self.sel_mode)
+        combined = combine_masks(self.canvas.doc.selection, mask, mode=mode)
+        if combined is not None and not np.any(combined):
+            combined = None
         with self.canvas.controller.edit(label, structure=False):
-            self.canvas.doc.selection = combine_masks(self.canvas.doc.selection, new_mask, mode=mode)
+            self.canvas.doc.selection = combined
 
     def build_options_widget(self) -> QWidget:
         w = QWidget()
@@ -187,13 +214,25 @@ class RectSelectTool(_BaseSelectionTool):
         super().__init__(canvas)
         self._start: QPointF | None = None
         self._end: QPointF | None = None
+        self._press_mods: Qt.KeyboardModifier = Qt.KeyboardModifier.NoModifier
 
     def cursor(self):
         return Qt.CursorShape.CrossCursor
 
+    def deactivate(self) -> None:
+        self._start = self._end = None
+
+    def key_press(self, event: QKeyEvent) -> bool:
+        if event.key() == Qt.Key.Key_Escape and self._start is not None:
+            self._start = self._end = None
+            self.canvas.update()
+            return True
+        return False
+
     def mouse_press(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
         if event.button() == Qt.MouseButton.LeftButton:
             self._start = self._end = doc_pt
+            self._press_mods = event.modifiers()
             return True
         return False
 
@@ -209,11 +248,12 @@ class RectSelectTool(_BaseSelectionTool):
             return False
         s, e = self._start, doc_pt
         self._start = self._end = None
+        mods = event.modifiers() if event.modifiers() != Qt.KeyboardModifier.NoModifier else self._press_mods
         if abs(e.x() - s.x()) >= 2 and abs(e.y() - s.y()) >= 2:
             from lasercraft.raster.selection import rect_mask
 
-            m = rect_mask(self.canvas.doc.height, self.canvas.doc.width, s.x(), s.y(), e.x(), e.y(), feather=self.feather)
-            self._commit_mask(m, event.modifiers(), "Rectangle Selection")
+            m = rect_mask(self.canvas.doc.height, self.canvas.doc.width, s.x(), s.y(), e.x(), e.y())
+            self._commit_mask(m, mods, "Rectangle Selection")
         self.canvas.update()
         return True
 
@@ -241,11 +281,12 @@ class EllipseSelectTool(RectSelectTool):
             return False
         s, e = self._start, doc_pt
         self._start = self._end = None
+        mods = event.modifiers() if event.modifiers() != Qt.KeyboardModifier.NoModifier else self._press_mods
         if abs(e.x() - s.x()) >= 2 and abs(e.y() - s.y()) >= 2:
             from lasercraft.raster.selection import ellipse_mask
 
-            m = ellipse_mask(self.canvas.doc.height, self.canvas.doc.width, s.x(), s.y(), e.x(), e.y(), feather=self.feather)
-            self._commit_mask(m, event.modifiers(), "Ellipse Selection")
+            m = ellipse_mask(self.canvas.doc.height, self.canvas.doc.width, s.x(), s.y(), e.x(), e.y())
+            self._commit_mask(m, mods, "Ellipse Selection")
         self.canvas.update()
         return True
 
@@ -267,13 +308,25 @@ class LassoSelectTool(_BaseSelectionTool):
     def __init__(self, canvas) -> None:
         super().__init__(canvas)
         self._pts: list[tuple[float, float]] = []
+        self._press_mods: Qt.KeyboardModifier = Qt.KeyboardModifier.NoModifier
 
     def cursor(self):
         return Qt.CursorShape.CrossCursor
 
+    def deactivate(self) -> None:
+        self._pts.clear()
+
+    def key_press(self, event: QKeyEvent) -> bool:
+        if event.key() == Qt.Key.Key_Escape and self._pts:
+            self._pts.clear()
+            self.canvas.update()
+            return True
+        return False
+
     def mouse_press(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
         if event.button() == Qt.MouseButton.LeftButton:
             self._pts = [(doc_pt.x(), doc_pt.y())]
+            self._press_mods = event.modifiers()
             return True
         return False
 
@@ -290,11 +343,12 @@ class LassoSelectTool(_BaseSelectionTool):
             return False
         pts = self._pts
         self._pts = []
+        mods = event.modifiers() if event.modifiers() != Qt.KeyboardModifier.NoModifier else self._press_mods
         if len(pts) >= 3:
             from lasercraft.raster.selection import polygon_mask
 
-            m = polygon_mask(self.canvas.doc.height, self.canvas.doc.width, pts, feather=self.feather)
-            self._commit_mask(m, event.modifiers(), "Lasso Selection")
+            m = polygon_mask(self.canvas.doc.height, self.canvas.doc.width, pts)
+            self._commit_mask(m, mods, "Lasso Selection")
         self.canvas.update()
         return True
 
@@ -310,7 +364,7 @@ class PolygonSelectTool(_BaseSelectionTool):
     name = "Polygon Select"
     icon_name = "polygon_lasso"
     shortcut = ""
-    tooltip = "Click vertices to build a polygon selection; double-click or Enter to close"
+    tooltip = "Click vertices to build a polygon selection; double-click, right-click or Enter to close"
 
     def __init__(self, canvas) -> None:
         super().__init__(canvas)
@@ -320,13 +374,20 @@ class PolygonSelectTool(_BaseSelectionTool):
     def cursor(self):
         return Qt.CursorShape.CrossCursor
 
+    def handles_right_click(self) -> bool:
+        return bool(self._pts)
+
     def deactivate(self) -> None:
         self._pts.clear()
         self._hover = None
 
     def mouse_press(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
-        if event.button() == Qt.MouseButton.RightButton and len(self._pts) >= 3:
-            self._finish(event.modifiers())
+        if event.button() == Qt.MouseButton.RightButton and self._pts:
+            if len(self._pts) >= 3:
+                self._finish(event.modifiers())
+            else:
+                self._pts.clear()
+                self.canvas.update()
             return True
         if event.button() == Qt.MouseButton.LeftButton:
             if len(self._pts) >= 3:
@@ -346,6 +407,8 @@ class PolygonSelectTool(_BaseSelectionTool):
         return False
 
     def mouse_double_click(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if len(self._pts) >= 4 and math.hypot(self._pts[-1][0] - self._pts[-2][0], self._pts[-1][1] - self._pts[-2][1]) < 2.0:
+            self._pts.pop()
         if len(self._pts) >= 3:
             self._finish(event.modifiers())
             return True
@@ -354,6 +417,10 @@ class PolygonSelectTool(_BaseSelectionTool):
     def key_press(self, event: QKeyEvent) -> bool:
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and len(self._pts) >= 3:
             self._finish(event.modifiers())
+            return True
+        if event.key() == Qt.Key.Key_Backspace and self._pts:
+            self._pts.pop()
+            self.canvas.update()
             return True
         if event.key() == Qt.Key.Key_Escape and self._pts:
             self._pts.clear()
@@ -366,7 +433,7 @@ class PolygonSelectTool(_BaseSelectionTool):
             return
         from lasercraft.raster.selection import polygon_mask
 
-        m = polygon_mask(self.canvas.doc.height, self.canvas.doc.width, self._pts, feather=self.feather)
+        m = polygon_mask(self.canvas.doc.height, self.canvas.doc.width, self._pts)
         self._pts.clear()
         self._commit_mask(m, mods, "Polygon Selection")
         self.canvas.update()
@@ -374,13 +441,14 @@ class PolygonSelectTool(_BaseSelectionTool):
     def paint_overlay(self, painter: QPainter) -> None:
         if not self._pts:
             return
-        pts = [self.canvas.doc_to_widget(QPointF(x, y)) for x, y in self._pts]
+        verts = [self.canvas.doc_to_widget(QPointF(x, y)) for x, y in self._pts]
+        poly_pts = list(verts)
         if self._hover is not None:
-            pts.append(self.canvas.doc_to_widget(self._hover))
+            poly_pts.append(self.canvas.doc_to_widget(self._hover))
         painter.setPen(QPen(QColor(theme.current().warning), 1.6, Qt.PenStyle.DashLine))
-        painter.drawPolyline(QPolygonF(pts))
+        painter.drawPolyline(QPolygonF(poly_pts))
         painter.setBrush(QColor(theme.current().warning))
-        for p in pts[:-1]:
+        for p in verts:
             painter.drawEllipse(p, 3.0, 3.0)
 
 
@@ -402,7 +470,7 @@ class MagicWandTool(_BaseSelectionTool):
     def mouse_press(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
         if event.button() != Qt.MouseButton.LeftButton or not self.canvas.doc:
             return False
-        ix, iy = int(doc_pt.x()), int(doc_pt.y())
+        ix, iy = math.floor(doc_pt.x()), math.floor(doc_pt.y())
         if not (0 <= ix < self.canvas.doc.width and 0 <= iy < self.canvas.doc.height):
             return False
         from lasercraft.raster.selection import magic_wand_mask
@@ -417,7 +485,7 @@ class MagicWandTool(_BaseSelectionTool):
         lay = w.layout()
         lay.insertWidget(lay.count() - 1, QLabel("Tolerance:"))
         sp = QSpinBox()
-        sp.setRange(1, 100)
+        sp.setRange(0, 100)
         sp.setValue(self.tolerance)
         sp.setSuffix("%")
         sp.valueChanged.connect(lambda v: setattr(self, "tolerance", v))
@@ -441,13 +509,14 @@ class ObjectSelectTool(RectSelectTool):
             return False
         s, e = self._start, doc_pt
         self._start = self._end = None
+        mods = event.modifiers() if event.modifiers() != Qt.KeyboardModifier.NoModifier else self._press_mods
         if abs(e.x() - s.x()) >= 8 and abs(e.y() - s.y()) >= 8:
             from lasercraft.raster.selection import object_select_mask
 
             comp = self.canvas.doc.composite()
             rect = (min(s.x(), e.x()), min(s.y(), e.y()), max(s.x(), e.x()), max(s.y(), e.y()))
             m = object_select_mask(comp, rect)
-            self._commit_mask(m, event.modifiers(), "Object Selection")
+            self._commit_mask(m, mods, "Object Selection")
         self.canvas.update()
         return True
 
@@ -457,7 +526,7 @@ class BrushSelectTool(_BaseSelectionTool):
     name = "Selection Brush"
     icon_name = "brush"
     shortcut = "K"
-    tooltip = "Paint directly onto the selection mask (Alt to erase from selection)"
+    tooltip = "Paint directly onto the selection mask (Alt to erase, [ / ] to resize)"
 
     def __init__(self, canvas) -> None:
         super().__init__(canvas)
@@ -465,17 +534,48 @@ class BrushSelectTool(_BaseSelectionTool):
         self._painting = False
         self._last: tuple[int, int] | None = None
         self._buf: np.ndarray | None = None
+        self._orig_sel: np.ndarray | None = None
 
     def cursor(self):
         return Qt.CursorShape.BlankCursor
+
+    def _cancel(self) -> None:
+        if self._painting and self.canvas.doc is not None:
+            self.canvas.doc.selection = self._orig_sel
+        self._painting = False
+        self._last = None
+        self._buf = None
+        self._orig_sel = None
+        self.canvas.update()
+
+    def deactivate(self) -> None:
+        if self._painting:
+            self._cancel()
+
+    def key_press(self, event: QKeyEvent) -> bool:
+        if event.key() == Qt.Key.Key_Escape and self._painting:
+            self._cancel()
+            return True
+        if event.key() == Qt.Key.Key_BracketLeft:
+            self.size = max(2, int(round(self.size * 0.85)) if self.size > 10 else self.size - 1)
+            self.optionsChanged.emit()
+            self.canvas.update()
+            return True
+        if event.key() == Qt.Key.Key_BracketRight:
+            self.size = min(300, int(round(self.size * 1.18)) if self.size >= 10 else self.size + 1)
+            self.optionsChanged.emit()
+            self.canvas.update()
+            return True
+        return False
 
     def mouse_press(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
         if event.button() != Qt.MouseButton.LeftButton or not self.canvas.doc:
             return False
         h, w = self.canvas.doc.height, self.canvas.doc.width
-        self._buf = self.canvas.doc.selection.copy() if self.canvas.doc.selection is not None else np.zeros((h, w), np.uint8)
+        self._orig_sel = self.canvas.doc.selection.copy() if self.canvas.doc.selection is not None else None
+        self._buf = self._orig_sel.copy() if self._orig_sel is not None else np.zeros((h, w), np.uint8)
         self._painting = True
-        pt = (int(doc_pt.x()), int(doc_pt.y()))
+        pt = (math.floor(doc_pt.x()), math.floor(doc_pt.y()))
         self._last = pt
         val = 0 if (event.modifiers() & Qt.KeyboardModifier.AltModifier) else 255
         self._dab(pt, pt, val)
@@ -483,7 +583,7 @@ class BrushSelectTool(_BaseSelectionTool):
 
     def mouse_move(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
         if self._painting and self._last is not None:
-            pt = (int(doc_pt.x()), int(doc_pt.y()))
+            pt = (math.floor(doc_pt.x()), math.floor(doc_pt.y()))
             val = 0 if (event.modifiers() & Qt.KeyboardModifier.AltModifier) else 255
             self._dab(self._last, pt, val)
             self._last = pt
@@ -496,8 +596,9 @@ class BrushSelectTool(_BaseSelectionTool):
             return False
         self._painting = False
         self._last = None
-        buf = self._buf
+        buf = self._buf if np.any(self._buf) else None
         self._buf = None
+        self._orig_sel = None
         with self.canvas.controller.edit("Selection Brush", structure=False):
             self.canvas.doc.selection = buf
         return True
@@ -542,7 +643,7 @@ class BrushTool(CanvasTool):
     icon_name = "brush"
     shortcut = "B"
     group = "raster"
-    tooltip = "Paint on the active raster layer (B)"
+    tooltip = "Paint on the active raster layer (B, [ / ] to resize)"
 
     def __init__(self, canvas, eraser: bool = False) -> None:
         super().__init__(canvas)
@@ -551,36 +652,71 @@ class BrushTool(CanvasTool):
         self.opacity: int = 100
         self.color: str = "#000000"
         self._painting = False
+        self._layer: RasterLayer | None = None
         self._last: tuple[int, int] | None = None
         self._buf: np.ndarray | None = None
         self._orig: np.ndarray | None = None
+        self._stroke_mask: np.ndarray | None = None
 
     def cursor(self):
         return Qt.CursorShape.BlankCursor
+
+    def _cancel_stroke(self) -> None:
+        if self._painting and self._layer is not None and self._orig is not None:
+            self._layer.image = self._orig
+            self._layer.invalidate()
+        self._painting = False
+        self._layer = None
+        self._last = None
+        self._buf = None
+        self._orig = None
+        self._stroke_mask = None
+        self.canvas.update()
+
+    def deactivate(self) -> None:
+        if self._painting:
+            self._cancel_stroke()
+
+    def key_press(self, event: QKeyEvent) -> bool:
+        if event.key() == Qt.Key.Key_Escape and self._painting:
+            self._cancel_stroke()
+            return True
+        if event.key() == Qt.Key.Key_BracketLeft:
+            self.size = max(1, int(round(self.size * 0.85)) if self.size > 8 else self.size - 1)
+            self.optionsChanged.emit()
+            self.canvas.update()
+            return True
+        if event.key() == Qt.Key.Key_BracketRight:
+            self.size = min(300, int(round(self.size * 1.18)) if self.size >= 8 else self.size + 1)
+            self.optionsChanged.emit()
+            self.canvas.update()
+            return True
+        return False
 
     def mouse_press(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
         if event.button() != Qt.MouseButton.LeftButton or not self.canvas.doc:
             return False
         lyr = self.canvas.doc.active_raster()
-        if not lyr or lyr.locked:
+        if not lyr or self.canvas.doc.is_effectively_locked(lyr):
             self.statusMessage.emit("Select an unlocked raster layer to paint.")
             return False
-        self._orig = lyr.image
+        self._layer = lyr
+        self._orig = lyr.image.copy()
         self._buf = lyr.image.copy()
+        self._stroke_mask = np.zeros(lyr.image.shape[:2], dtype=np.uint8)
         self._painting = True
-        pt = (int(doc_pt.x() - lyr.x), int(doc_pt.y() - lyr.y))
+        pt = (math.floor(doc_pt.x() - lyr.x), math.floor(doc_pt.y() - lyr.y))
         self._last = pt
         self._dab(lyr, pt, pt)
         return True
 
     def mouse_move(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
-        if self._painting and self._last is not None and self.canvas.doc:
-            lyr = self.canvas.doc.active_raster()
-            if lyr:
-                pt = (int(doc_pt.x() - lyr.x), int(doc_pt.y() - lyr.y))
-                self._dab(lyr, self._last, pt)
-                self._last = pt
-                return True
+        if self._painting and self._last is not None and self._layer is not None:
+            lyr = self._layer
+            pt = (math.floor(doc_pt.x() - lyr.x), math.floor(doc_pt.y() - lyr.y))
+            self._dab(lyr, self._last, pt)
+            self._last = pt
+            return True
         self.canvas.update()
         return False
 
@@ -589,38 +725,85 @@ class BrushTool(CanvasTool):
             return False
         self._painting = False
         self._last = None
-        lyr = self.canvas.doc.active_raster()
-        if lyr and self._buf is not None:
-            lyr.image = self._buf
-            self._buf = None
-            self._orig = None
+        lyr = self._layer
+        buf = self._buf
+        self._layer = None
+        self._buf = None
+        self._orig = None
+        self._stroke_mask = None
+        if lyr is not None and buf is not None:
+            lyr.image = buf
+            lyr.invalidate()
             self.canvas.controller.commit("Eraser Stroke" if self.eraser else "Brush Stroke", structure=False)
         return True
 
     def _dab(self, lyr: RasterLayer, p1: tuple[int, int], p2: tuple[int, int]) -> None:
-        if self._buf is None:
+        if self._buf is None or self._orig is None or self._stroke_mask is None:
             return
         h, w = self._buf.shape[:2]
-        rad = max(1, self.size // 2)
-        mask = np.zeros((h, w), np.uint8)
-        cv2.line(mask, p1, p2, 255, thickness=rad * 2, lineType=cv2.LINE_AA)
-        cv2.circle(mask, p2, rad, 255, thickness=-1, lineType=cv2.LINE_AA)
-        alpha_f = (mask.astype(np.float32) / 255.0) * (self.opacity / 100.0)
-        if self.eraser:
-            a = self._buf[:, :, 3].astype(np.float32) * (1.0 - alpha_f)
-            self._buf[:, :, 3] = np.clip(a, 0, 255).astype(np.uint8)
+        sz = max(1, int(self.size))
+        rad = sz // 2
+        pad = rad + 3
+        x0 = max(0, min(p1[0], p2[0]) - pad)
+        y0 = max(0, min(p1[1], p2[1]) - pad)
+        x1 = min(w, max(p1[0], p2[0]) + pad + 1)
+        y1 = min(h, max(p1[1], p2[1]) + pad + 1)
+        if x1 <= x0 or y1 <= y0:
+            return
+
+        # Paint dab into a tiny ROI mask and union into stroke_mask so opacity never compounds mid-stroke
+        roi_dab = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
+        lp1 = (p1[0] - x0, p1[1] - y0)
+        lp2 = (p2[0] - x0, p2[1] - y0)
+        if sz == 1:
+            cv2.line(roi_dab, lp1, lp2, 255, thickness=1, lineType=cv2.LINE_8)
         else:
+            cv2.line(roi_dab, lp1, lp2, 255, thickness=sz, lineType=cv2.LINE_AA)
+            cv2.circle(roi_dab, lp2, rad, 255, thickness=-1, lineType=cv2.LINE_AA)
+
+        stroke_roi = self._stroke_mask[y0:y1, x0:x1]
+        np.maximum(stroke_roi, roi_dab, out=stroke_roi)
+
+        alpha_f = (stroke_roi.astype(np.float32) / 255.0) * (self.opacity / 100.0)
+
+        # Respect active document selection (offset by layer position)
+        if self.canvas.doc is not None and self.canvas.doc.selection is not None:
+            sel = self.canvas.doc.selection
+            sh, sw = sel.shape[:2]
+            sel_roi = np.zeros((y1 - y0, x1 - x0), dtype=np.float32)
+            # Map layer ROI [x0:x1, y0:y1] -> doc coords [x0+lyr.x : x1+lyr.x]
+            dx0 = max(0, x0 + lyr.x)
+            dy0 = max(0, y0 + lyr.y)
+            dx1 = min(sw, x1 + lyr.x)
+            dy1 = min(sh, y1 + lyr.y)
+            if dx1 > dx0 and dy1 > dy0:
+                sel_roi[dy0 - lyr.y - y0 : dy1 - lyr.y - y0, dx0 - lyr.x - x0 : dx1 - lyr.x - x0] = (
+                    sel[dy0:dy1, dx0:dx1].astype(np.float32) / 255.0
+                )
+            alpha_f *= sel_roi
+
+        orig_roi = self._orig[y0:y1, x0:x1]
+        if self.eraser:
+            out_a = orig_roi[:, :, 3].astype(np.float32) * (1.0 - alpha_f)
+            self._buf[y0:y1, x0:x1, :3] = orig_roi[:, :, :3]
+            self._buf[y0:y1, x0:x1, 3] = np.clip(np.round(out_a), 0, 255).astype(np.uint8)
+        else:
+            # True Porter-Duff source-over compositing in straight alpha (zero dark fringe on transparency)
             c = QColor(self.color)
-            rgb = np.array([c.red(), c.green(), c.blue()], dtype=np.float32)
-            a3 = alpha_f[:, :, None]
-            self._buf[:, :, :3] = np.clip(
-                self._buf[:, :, :3].astype(np.float32) * (1.0 - a3) + rgb * a3, 0, 255
-            ).astype(np.uint8)
-            self._buf[:, :, 3] = np.clip(
-                self._buf[:, :, 3].astype(np.float32) + (255.0 - self._buf[:, :, 3].astype(np.float32)) * alpha_f,
-                0, 255,
-            ).astype(np.uint8)
-        lyr.image = self._buf.copy()
+            src_rgb = np.array([c.red(), c.green(), c.blue()], dtype=np.float32)
+            dst_a = orig_roi[:, :, 3].astype(np.float32) / 255.0
+            out_a = alpha_f + dst_a * (1.0 - alpha_f)
+            safe_a = np.where(out_a > 1e-6, out_a, 1.0)
+            dst_rgb = orig_roi[:, :, :3].astype(np.float32)
+            out_rgb = (
+                src_rgb[None, None, :] * alpha_f[:, :, None]
+                + dst_rgb * (dst_a * (1.0 - alpha_f))[:, :, None]
+            ) / safe_a[:, :, None]
+            self._buf[y0:y1, x0:x1, :3] = np.clip(np.round(out_rgb), 0, 255).astype(np.uint8)
+            self._buf[y0:y1, x0:x1, 3] = np.clip(np.round(out_a * 255.0), 0, 255).astype(np.uint8)
+
+        lyr.image = self._buf
+        lyr.invalidate()
         self.canvas.update()
 
     def paint_overlay(self, painter: QPainter) -> None:
@@ -722,6 +905,7 @@ class CropTool(CanvasTool):
             return True
         if event.key() == Qt.Key.Key_Escape:
             self._rect = None
+            self._start = None
             self.canvas.update()
             return True
         return False
@@ -798,18 +982,43 @@ class EyedropperTool(CanvasTool):
     icon_name = "eyedropper"
     shortcut = "I"
     group = "raster"
-    tooltip = "Sample a color from the canvas (I)"
+    tooltip = "Sample a color from the canvas (I) — click or drag"
+
+    def __init__(self, canvas) -> None:
+        super().__init__(canvas)
+        self._sampling = False
 
     def cursor(self):
         return Qt.CursorShape.CrossCursor
 
+    def deactivate(self) -> None:
+        self._sampling = False
+
+    def _sample(self, doc_pt: QPointF) -> bool:
+        if not self.canvas.doc:
+            return False
+        ix, iy = math.floor(doc_pt.x()), math.floor(doc_pt.y())
+        if 0 <= ix < self.canvas.doc.width and 0 <= iy < self.canvas.doc.height:
+            r, g, b, _a = self.canvas._sample_pixel(ix, iy)
+            hx = f"#{r:02X}{g:02X}{b:02X}"
+            self.colorSampled.emit(hx, (ix, iy))
+            self.statusMessage.emit(f"Sampled {hx} at ({ix}, {iy})")
+            return True
+        return False
+
     def mouse_press(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
         if event.button() == Qt.MouseButton.LeftButton and self.canvas.doc:
-            ix, iy = int(doc_pt.x()), int(doc_pt.y())
-            if 0 <= ix < self.canvas.doc.width and 0 <= iy < self.canvas.doc.height:
-                r, g, b, _a = self.canvas._sample_pixel(ix, iy)
-                hx = f"#{r:02X}{g:02X}{b:02X}"
-                self.colorSampled.emit(hx, (ix, iy))
-                self.statusMessage.emit(f"Sampled {hx} at ({ix}, {iy})")
-                return True
+            self._sampling = True
+            return self._sample(doc_pt)
+        return False
+
+    def mouse_move(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if self._sampling:
+            return self._sample(doc_pt)
+        return False
+
+    def mouse_release(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if self._sampling:
+            self._sampling = False
+            return True
         return False

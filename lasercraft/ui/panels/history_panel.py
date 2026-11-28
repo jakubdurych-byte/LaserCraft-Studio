@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QHBoxLayout, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
 
 from lasercraft.core.controller import DocumentController
+from lasercraft.ui import theme
 from lasercraft.ui.widgets.common import button
 
 
@@ -47,9 +49,24 @@ class HistoryPanel(QWidget):
         self._syncing = True
         self.list_widget.clear()
         if self.ctrl:
+            cur_idx = self.ctrl.history.index
+            dim_col = QColor(theme.current().text_faint)
             for i, label in enumerate(self.ctrl.history.labels):
-                self.list_widget.addItem(QListWidgetItem(f"{i + 1}. {label}"))
-            self.list_widget.setCurrentRow(self.ctrl.history.index)
+                item = QListWidgetItem(f"{i + 1}. {label}")
+                if i > cur_idx:
+                    font = item.font()
+                    font.setItalic(True)
+                    item.setFont(font)
+                    item.setForeground(dim_col)
+                elif i == cur_idx:
+                    font = item.font()
+                    font.setBold(True)
+                    item.setFont(font)
+                self.list_widget.addItem(item)
+            self.list_widget.setCurrentRow(cur_idx)
+            cur_item = self.list_widget.currentItem()
+            if cur_item is not None:
+                self.list_widget.scrollToItem(cur_item)
             self.btn_undo.setEnabled(self.ctrl.history.can_undo())
             self.btn_redo.setEnabled(self.ctrl.history.can_redo())
         else:

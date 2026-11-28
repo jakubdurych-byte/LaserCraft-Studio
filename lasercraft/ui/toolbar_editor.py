@@ -266,6 +266,9 @@ class ToolbarEditorDialog(QDialog):
         self._emit_live()
 
     def _cancel(self) -> None:
+        self.reject()
+
+    def reject(self) -> None:
         if self._on_live_apply:
             self._on_live_apply(*self._orig)
-        self.reject()
+        super().reject()

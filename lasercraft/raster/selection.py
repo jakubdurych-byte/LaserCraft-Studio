@@ -13,6 +13,8 @@ import numpy as np
 
 def _ensure_rgba(img: np.ndarray) -> np.ndarray:
     arr = np.asarray(img)
+    if arr.ndim < 2 or arr.shape[0] == 0 or arr.shape[1] == 0:
+        raise ValueError(f"Expected non-empty 2D, RGB, or RGBA array, got shape {arr.shape}")
     if arr.dtype != np.uint8:
         arr = np.clip(arr, 0, 255).astype(np.uint8)
     if arr.ndim == 2:
@@ -147,13 +149,17 @@ def magic_wand_mask(
     tol = float(max(0.0, tolerance))
 
     # Compare in perceptual Lab + alpha space for accurate color similarity
-    lab = cv2.cvtColor(src[:, :, :3], cv2.COLOR_RGB2LAB).astype(np.float32)
-    seed_lab = lab[sy, sx]
+    alpha_f = src[:, :, 3].astype(np.float32)
     seed_a = float(src[sy, sx, 3])
-
-    diff_rgb = np.linalg.norm(lab - seed_lab[None, None, :], axis=2)
-    diff_a = np.abs(src[:, :, 3].astype(np.float32) - seed_a)
-    dist = np.maximum(diff_rgb, diff_a * 0.5)
+    diff_a = np.abs(alpha_f - seed_a)
+    if seed_a == 0.0:
+        dist = diff_a * 0.5
+    else:
+        lab = cv2.cvtColor(src[:, :, :3], cv2.COLOR_RGB2LAB).astype(np.float32)
+        seed_lab = lab[sy, sx]
+        diff_rgb = np.linalg.norm(lab - seed_lab[None, None, :], axis=2)
+        rgb_weight = np.minimum(alpha_f, seed_a) / 255.0
+        dist = np.maximum(diff_rgb * rgb_weight, diff_a * 0.5)
 
     binary = (dist <= tol).astype(np.uint8) * 255
     if contiguous:
@@ -191,6 +197,8 @@ def color_range_mask(
     else:
         t = np.clip((tol + fuzz - dist) / fuzz, 0.0, 1.0)
         mask = np.round(t * 255.0).astype(np.uint8)
+    # Modulate by pixel alpha so fully transparent pixels don't match hidden RGB values
+    mask = ((mask.astype(np.uint16) * src[:, :, 3].astype(np.uint16)) // 255).astype(np.uint8)
     return mask
 
 

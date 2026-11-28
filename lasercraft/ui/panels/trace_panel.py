@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PyQt6.QtWidgets import QCheckBox, QWidget
+from PyQt6.QtWidgets import QCheckBox, QMessageBox, QWidget
 
 from lasercraft.core.controller import DocumentController
 from lasercraft.core.document import VectorLayer
@@ -46,6 +46,8 @@ class TracePanel(PanelPage):
         for w in (self.sl_thresh, self.sl_detail, self.sl_colors, self.sl_noise,
                   self.sl_smooth, self.sl_corner, self.sl_minpath, self.sl_simplify, self.sl_stroke):
             s_mode.addWidget(w)
+            w.valueChanged.connect(self._invalidate_cache)
+        self.cmb_mode.currentIndexChanged.connect(self._invalidate_cache)
 
         self.chk_curves = QCheckBox("Fit Smooth Bézier Curves")
         self.chk_curves.setChecked(True)
@@ -55,18 +57,35 @@ class TracePanel(PanelPage):
         self.chk_cleanup.setChecked(True)
         for w in (self.chk_curves, self.chk_invert, self.chk_rmbg, self.chk_cleanup):
             s_mode.addWidget(w)
+            w.toggled.connect(self._invalidate_cache)
 
         self.lbl_stats = hint("Click 'Preview Trace' to generate live vector preview.")
         s_mode.addWidget(self.lbl_stats)
         s_mode.addWidget(button("Preview Trace Overlay", "ws_trace", self._preview_trace))
         s_mode.addWidget(button("Trace to Editable Vector Layer", "check", self._commit_trace, primary=True))
-        s_mode.addWidget(button("Clear Overlay", "close", lambda: self.canvas.set_overlay_image(None)))
+        s_mode.addWidget(button("Clear Overlay", "close", self._clear_overlay))
+
+    def _invalidate_cache(self, *_args) -> None:
+        self._last_layers = []
+        self._last_svg = None
+
+    def _clear_overlay(self) -> None:
+        self._invalidate_cache()
+        self.canvas.set_overlay_image(None)
 
     def set_controller(self, ctrl: DocumentController | None) -> None:
+        if self.ctrl is not None:
+            try:
+                self.ctrl.changed.disconnect(self._invalidate_cache)
+            except TypeError:
+                pass
         self.ctrl = ctrl
         self._last_layers = []
         self._last_svg = None
+        self.lbl_stats.setText("Click 'Preview Trace' to generate live vector preview.")
         self.canvas.set_overlay_image(None)
+        if ctrl is not None:
+            ctrl.changed.connect(self._invalidate_cache)
 
     def _params(self):
         from lasercraft.vector.tracing import TraceParams
@@ -93,10 +112,13 @@ class TracePanel(PanelPage):
             return
         from lasercraft.vector.tracing import trace_image
 
-        comp = self.ctrl.doc.composite()
+        target_ctrl = self.ctrl
+        comp = target_ctrl.doc.composite()
         params = self._params()
 
         def _done(result) -> None:
+            if not target_ctrl or target_ctrl is not self.ctrl:
+                return
             layers, svg_str, stats = result
             self._last_layers = layers
             self._last_svg = svg_str
@@ -107,12 +129,19 @@ class TracePanel(PanelPage):
             from lasercraft.core.render import composite_document
             from lasercraft.core.document import Document
 
-            tmp = Document(self.ctrl.doc.width, self.ctrl.doc.height)
+            tmp = Document(target_ctrl.doc.width, target_ctrl.doc.height)
             tmp.layers = list(layers)
             ov = composite_document(tmp, include_background=False)
             self.canvas.set_overlay_image(ov, opacity=0.85)
 
-        self.tasks.run(trace_image, comp, params, label="Tracing Image to Vector", on_done=_done)
+        self.tasks.run(
+            trace_image,
+            comp,
+            params,
+            label="Tracing Image to Vector",
+            on_done=_done,
+            on_error=lambda exc: QMessageBox.warning(self, "Trace Failed", str(exc)),
+        )
 
     def _commit_trace(self) -> None:
         if not self.ctrl:
@@ -122,15 +151,25 @@ class TracePanel(PanelPage):
             return
         from lasercraft.vector.tracing import trace_image
 
-        comp = self.ctrl.doc.composite()
+        target_ctrl = self.ctrl
+        comp = target_ctrl.doc.composite()
         params = self._params()
 
         def _done(result) -> None:
+            if not target_ctrl or target_ctrl is not self.ctrl:
+                return
             layers, _svg, stats = result
             self.lbl_stats.setText(f"Created {len(layers)} vector layer(s) ({stats.get('paths', 0)} paths).")
             self._add_layers(layers)
 
-        self.tasks.run(trace_image, comp, params, label="Tracing to Vector Layer", on_done=_done)
+        self.tasks.run(
+            trace_image,
+            comp,
+            params,
+            label="Tracing to Vector Layer",
+            on_done=_done,
+            on_error=lambda exc: QMessageBox.warning(self, "Trace Failed", str(exc)),
+        )
 
     def _add_layers(self, layers: list[VectorLayer]) -> None:
         if not self.ctrl:

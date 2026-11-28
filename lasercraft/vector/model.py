@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import copy
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Any, Iterable
 
 from PyQt6.QtCore import QPointF, QRectF
@@ -164,7 +164,7 @@ class SubPath:
         n = len(self.nodes)
         for i in range(n - 1):
             yield self.nodes[i], self.nodes[i + 1]
-        if self.closed and n > 1:
+        if self.closed and (n > 1 or (n == 1 and (self.nodes[0].has_out or self.nodes[0].has_in))):
             yield self.nodes[-1], self.nodes[0]
 
 
@@ -234,6 +234,17 @@ def path_from_points(points: Iterable[tuple[float, float]], closed: bool = False
     return SubPath([Node(float(x), float(y)) for x, y in points], closed)
 
 
+def _scale_style_for_matrix(style: Style, m: Matrix) -> None:
+    if style.non_scaling_stroke or is_identity(m):
+        return
+    a, b, c, d = m[:4]
+    scale = math.sqrt(abs(a * d - b * c))
+    if scale > EPS and abs(scale - 1.0) > EPS:
+        style.stroke_width *= scale
+        if style.dash:
+            style.dash = [v * scale for v in style.dash]
+
+
 # ----------------------------------------------------------------------------
 # Shapes
 # ----------------------------------------------------------------------------
@@ -292,8 +303,10 @@ class Shape:
     def to_path_shape(self) -> "PathShape":
         """Convert to an editable bezier path with the transform baked into the nodes."""
         subs = qpath_to_subpaths(self.path())
+        st = self.style.copy()
+        _scale_style_for_matrix(st, self.transform)
         return PathShape(
-            style=self.style.copy(), name=self.name or self.label, visible=self.visible,
+            style=st, name=self.name or self.label, visible=self.visible,
             locked=self.locked, meta=copy.deepcopy(self.meta), subpaths=subs,
         )
 
@@ -327,6 +340,7 @@ class PathShape(Shape):
         if is_identity(self.transform):
             return
         t = self.qtransform()
+        _scale_style_for_matrix(self.style, self.transform)
         self.subpaths = [SubPath([n.transformed(t) for n in sp.nodes], sp.closed) for sp in self.subpaths]
         self.transform = IDENTITY
 
@@ -515,6 +529,8 @@ class GroupShape(Shape):
     def to_path_shape(self) -> "PathShape":
         merged = PathShape(style=self.style.copy(), name=self.name or "Path")
         for c in self.children:
+            if not c.visible:
+                continue
             ps = c.to_path_shape()
             ps.apply_matrix(self.transform)
             ps.bake_transform()
@@ -553,11 +569,17 @@ def shapes_bounds(shapes: Iterable[Shape]) -> QRectF | None:
     return rect
 
 
-def iter_leaf_shapes(shapes: Iterable[Shape], parent_matrix: Matrix = IDENTITY) -> Iterable[tuple[Shape, Matrix]]:
+def iter_leaf_shapes(
+    shapes: Iterable[Shape],
+    parent_matrix: Matrix = IDENTITY,
+    visible_only: bool = False,
+) -> Iterable[tuple[Shape, Matrix]]:
     """Yield (leaf_shape, accumulated_parent_matrix) for all non-group shapes."""
     for s in shapes:
+        if visible_only and not s.visible:
+            continue
         if isinstance(s, GroupShape):
-            yield from iter_leaf_shapes(s.children, then(s.transform, parent_matrix))
+            yield from iter_leaf_shapes(s.children, then(s.transform, parent_matrix), visible_only=visible_only)
         else:
             yield s, parent_matrix
 
@@ -565,9 +587,7 @@ def iter_leaf_shapes(shapes: Iterable[Shape], parent_matrix: Matrix = IDENTITY) 
 def flatten_to_paths(shapes: Iterable[Shape]) -> list[PathShape]:
     """Convert any shapes (including groups/text) into document-space PathShapes."""
     out = []
-    for leaf, parent in iter_leaf_shapes(shapes):
-        if not leaf.visible:
-            continue
+    for leaf, parent in iter_leaf_shapes(shapes, visible_only=True):
         ps = leaf.to_path_shape()
         if not is_identity(parent):
             ps.apply_matrix(parent)
@@ -591,10 +611,20 @@ def _paint_to_obj(p: Paint) -> Any:
 def _paint_from_obj(o: Any) -> Paint:
     if isinstance(o, dict) and "gradient" in o:
         g = o["gradient"]
+        if not isinstance(g, dict):
+            return None
+        raw_stops = g.get("stops") or []
+        stops = [
+            GradientStop(float(s[0]), str(s[1]), float(s[2]) if len(s) > 2 else 1.0)
+            for s in raw_stops
+            if isinstance(s, (list, tuple)) and len(s) >= 2
+        ]
+        if not stops:
+            stops = [GradientStop(0.0, "#FFFFFF"), GradientStop(1.0, "#000000")]
         return Gradient(
-            kind=g.get("kind", "linear"), x1=g.get("x1", 0), y1=g.get("y1", 0), x2=g.get("x2", 1),
-            y2=g.get("y2", 0), r=g.get("r", 0.5),
-            stops=[GradientStop(float(s[0]), str(s[1]), float(s[2]) if len(s) > 2 else 1.0) for s in g["stops"]],
+            kind=g.get("kind", "linear"), x1=float(g.get("x1", 0)), y1=float(g.get("y1", 0)),
+            x2=float(g.get("x2", 1)), y2=float(g.get("y2", 0)), r=float(g.get("r", 0.5)),
+            stops=stops,
         )
     return o
 
@@ -606,13 +636,17 @@ def style_to_dict(s: Style) -> dict:
     return d
 
 
+_STYLE_FIELDS = {f.name for f in fields(Style)}
+
+
 def style_from_dict(d: dict) -> Style:
     st = Style()
-    for k, v in d.items():
-        if hasattr(st, k):
-            setattr(st, k, v)
-    st.fill = _paint_from_obj(d.get("fill", st.fill))
-    st.stroke = _paint_from_obj(d.get("stroke", st.stroke))
+    if isinstance(d, dict):
+        for k, v in d.items():
+            if k in _STYLE_FIELDS:
+                setattr(st, k, v)
+        st.fill = _paint_from_obj(d.get("fill", st.fill))
+        st.stroke = _paint_from_obj(d.get("stroke", st.stroke))
     return st
 
 
@@ -637,20 +671,23 @@ def shape_to_dict(shape: Shape) -> dict:
 def shape_from_dict(d: dict) -> Shape:
     cls = SHAPE_TYPES.get(d.get("type", "path"), PathShape)
     shape = cls()
+    allowed = {f.name for f in fields(cls)}
     for k, v in d.items():
-        if k == "type":
+        if k == "type" or k not in allowed:
             continue
         if k == "style":
             shape.style = style_from_dict(v)
-        elif k == "subpaths":
+        elif k == "subpaths" and isinstance(v, list):
             shape.subpaths = [  # type: ignore[attr-defined]
-                SubPath([Node(*n[:6], kind=n[6] if len(n) > 6 else "corner") for n in sp["nodes"]], sp.get("closed", False))
+                SubPath([Node(*n[:6], kind=n[6] if len(n) > 6 else "corner") for n in sp.get("nodes", [])], bool(sp.get("closed", False)))
                 for sp in v
+                if isinstance(sp, dict)
             ]
-        elif k == "children":
-            shape.children = [shape_from_dict(c) for c in v]  # type: ignore[attr-defined]
+        elif k == "children" and isinstance(v, list):
+            shape.children = [shape_from_dict(c) for c in v if isinstance(c, dict)]  # type: ignore[attr-defined]
         elif k == "transform":
-            shape.transform = tuple(float(x) for x in v)  # type: ignore[assignment]
-        elif hasattr(shape, k):
+            if isinstance(v, (list, tuple)) and len(v) == 6:
+                shape.transform = tuple(float(x) for x in v)  # type: ignore[assignment]
+        else:
             setattr(shape, k, v)
     return shape

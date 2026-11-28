@@ -2,21 +2,47 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
+import numbers
 import os
+import tempfile
 import time
 import zipfile
 from typing import Any
 
 import numpy as np
 from PIL import Image
-from PyQt6.QtCore import QStandardPaths
 
-from .document import AdjustmentEntry, Document, GroupLayer, Guide, Layer, RasterLayer, VectorLayer
+from .document import AdjustmentEntry, Document, GroupLayer, Guide, Layer, RasterLayer, VectorLayer, new_id
+from .paths import user_config_dir
 from lasercraft.vector.model import shape_from_dict, shape_to_dict
 
 PROJECT_VERSION = 1
+
+
+def _json_safe(value: Any) -> Any:
+    """Recursively coerce numpy scalars, Pillow IFDRational, tuples & sets into JSON-safe values."""
+    if value is None or isinstance(value, (bool, str)):
+        return value
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    if isinstance(value, (float, np.floating)):
+        return float(value)
+    if isinstance(value, numbers.Real):
+        return float(value)
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_json_safe(v) for v in value]
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    return str(value)
+
+
+def _safe_slug(text: str, max_len: int = 40) -> str:
+    return "".join(c if c.isalnum() or c in "-_" else "_" for c in text)[:max_len] or "item"
 
 
 def _encode_png(arr: np.ndarray, mode: str) -> bytes:
@@ -30,63 +56,67 @@ def _decode_png(data: bytes, mode: str) -> np.ndarray:
         return np.array(im.convert(mode), dtype=np.uint8)
 
 
-def _layer_to_dict(layer: Layer, zf: zipfile.ZipFile) -> dict[str, Any]:
+def _layer_to_dict(layer: Layer, zf: zipfile.ZipFile, counter: list[int]) -> dict[str, Any]:
+    idx = counter[0]
+    counter[0] += 1
+    safe_id = _safe_slug(layer.id or new_id(), 32)
     base: dict[str, Any] = {
-        "id": layer.id,
+        "id": layer.id or new_id(),
         "kind": layer.kind,
         "name": layer.name,
         "visible": layer.visible,
         "locked": layer.locked,
-        "opacity": layer.opacity,
+        "opacity": float(layer.opacity),
         "blend_mode": layer.blend_mode,
-        "meta": layer.meta,
+        "meta": _json_safe(layer.meta),
     }
     if isinstance(layer, RasterLayer):
-        img_ref = f"layers/{layer.id}.png"
+        img_ref = f"layers/{idx:04d}_{safe_id}.png"
         zf.writestr(img_ref, _encode_png(layer.image, "RGBA"))
-        base["x"] = layer.x
-        base["y"] = layer.y
+        base["x"] = int(layer.x)
+        base["y"] = int(layer.y)
         base["image"] = img_ref
         base["adjustments"] = [
-            {"id": a.id, "kind": a.kind, "params": a.params, "enabled": a.enabled}
+            {"id": a.id or new_id(), "kind": a.kind, "params": _json_safe(a.params), "enabled": bool(a.enabled)}
             for a in layer.adjustments
         ]
         if layer.mask is not None:
-            mask_ref = f"layers/{layer.id}_mask.png"
-            zf.writestr(mask_ref, _encode_png(layer.mask, "L"))
+            mask_ref = f"layers/{idx:04d}_{safe_id}_mask.png"
+            m2d = layer.mask[:, :, 0] if layer.mask.ndim == 3 else layer.mask
+            zf.writestr(mask_ref, _encode_png(m2d, "L"))
             base["mask"] = mask_ref
     elif isinstance(layer, VectorLayer):
-        base["shapes"] = [shape_to_dict(s) for s in layer.shapes]
+        base["shapes"] = [_json_safe(shape_to_dict(s)) for s in layer.shapes]
     elif isinstance(layer, GroupLayer):
-        base["expanded"] = layer.expanded
-        base["children"] = [_layer_to_dict(c, zf) for c in layer.children]
+        base["expanded"] = bool(layer.expanded)
+        base["children"] = [_layer_to_dict(c, zf, counter) for c in layer.children]
     return base
 
 
 def _layer_from_dict(d: dict[str, Any], zf: zipfile.ZipFile) -> Layer:
     kind = d.get("kind", "raster")
     common = dict(
-        id=d.get("id", ""),
-        name=d.get("name", "Layer"),
+        id=str(d.get("id") or "") or new_id(),
+        name=str(d.get("name", "Layer")),
         visible=bool(d.get("visible", True)),
         locked=bool(d.get("locked", False)),
-        opacity=float(d.get("opacity", 1.0)),
+        opacity=max(0.0, min(1.0, float(d.get("opacity", 1.0)))),
         blend_mode=str(d.get("blend_mode", "normal")),
         meta=dict(d.get("meta", {})),
     )
     if kind == "raster":
         img = _decode_png(zf.read(d["image"]), "RGBA")
-        mask = _decode_png(zf.read(d["mask"]), "L") if d.get("mask") else None
+        mask = _decode_png(zf.read(d["mask"]), "L") if d.get("mask") and d["mask"] in zf.namelist() else None
         adjs = [
             AdjustmentEntry(
-                kind=a["kind"],
+                kind=str(a["kind"]),
                 params=dict(a.get("params", {})),
                 enabled=bool(a.get("enabled", True)),
-                id=a.get("id", ""),
+                id=str(a.get("id") or "") or new_id(),
             )
             for a in d.get("adjustments", [])
         ]
-        layer = RasterLayer(
+        return RasterLayer(
             **common,
             image=img,
             x=int(d.get("x", 0)),
@@ -94,7 +124,6 @@ def _layer_from_dict(d: dict[str, Any], zf: zipfile.ZipFile) -> Layer:
             adjustments=adjs,
             mask=mask,
         )
-        return layer
     if kind == "vector":
         shapes = [shape_from_dict(s) for s in d.get("shapes", [])]
         return VectorLayer(**common, shapes=shapes)
@@ -106,40 +135,39 @@ def _layer_from_dict(d: dict[str, Any], zf: zipfile.ZipFile) -> Layer:
 
 def save_project(doc: Document, path: str, include_thumbnail: bool = True) -> None:
     """Save ``doc`` atomically to ``path`` (.lcproj ZIP archive)."""
-    tmp_path = f"{path}.tmp.{os.getpid()}"
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".lcproj_", suffix=".tmp", dir=parent)
+    os.close(fd)
     try:
+        counter = [0]
         with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             manifest: dict[str, Any] = {
                 "version": PROJECT_VERSION,
                 "name": doc.name,
-                "width": doc.width,
-                "height": doc.height,
-                "dpi": doc.dpi,
+                "width": int(doc.width),
+                "height": int(doc.height),
+                "dpi": float(doc.dpi),
                 "active_id": doc.active_id,
                 "background": list(doc.background) if doc.background is not None else None,
-                "guides": [{"orientation": g.orientation, "position": g.position} for g in doc.guides],
+                "guides": [{"orientation": g.orientation, "position": float(g.position)} for g in doc.guides],
                 "source_path": doc.source_path,
-                "settings": doc.settings,
+                "settings": _json_safe(doc.settings),
                 "saved_at": time.time(),
-                "layers": [_layer_to_dict(layer, zf) for layer in doc.layers],
+                "layers": [_layer_to_dict(layer, zf, counter) for layer in doc.layers],
             }
             if doc.selection is not None:
                 zf.writestr("selection.png", _encode_png(doc.selection, "L"))
                 manifest["selection"] = "selection.png"
-            # Preserve binary metadata blobs (exif, icc_profile)
+            # Preserve binary metadata blobs (exif, icc_profile) with safe archive keys
             meta_index: dict[str, Any] = {}
-            for k, v in doc.metadata.items():
+            for m_idx, (k, v) in enumerate(doc.metadata.items()):
                 if isinstance(v, (bytes, bytearray)):
-                    ref = f"meta/{k}.bin"
+                    ref = f"meta/{m_idx:03d}_{_safe_slug(str(k), 32)}.bin"
                     zf.writestr(ref, bytes(v))
-                    meta_index[k] = {"bin": ref}
+                    meta_index[str(k)] = {"bin": ref}
                 else:
-                    try:
-                        json.dumps(v)
-                        meta_index[k] = v
-                    except TypeError:
-                        pass
+                    meta_index[str(k)] = _json_safe(v)
             manifest["metadata"] = meta_index
             zf.writestr("manifest.json", json.dumps(manifest, indent=2).encode("utf-8"))
             if include_thumbnail:
@@ -148,6 +176,11 @@ def save_project(doc: Document, path: str, include_thumbnail: bool = True) -> No
                     zf.writestr("thumbnail.png", _encode_png(comp, "RGBA"))
                 except Exception:
                     pass
+        try:
+            with open(tmp_path, "rb+") as fh:
+                os.fsync(fh.fileno())
+        except OSError:
+            pass
         os.replace(tmp_path, path)
     finally:
         if os.path.exists(tmp_path):
@@ -163,15 +196,24 @@ def load_project(path: str) -> Document:
         raise FileNotFoundError(f"Project file not found: {path}")
     with zipfile.ZipFile(path, "r") as zf:
         manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+        ver = int(manifest.get("version", 1))
+        if ver > PROJECT_VERSION:
+            raise ValueError(f"Project file requires newer LaserCraft Studio format v{ver} (supported: v{PROJECT_VERSION}).")
         doc = Document(
-            width=int(manifest["width"]),
-            height=int(manifest["height"]),
+            width=max(1, int(manifest["width"])),
+            height=max(1, int(manifest["height"])),
             name=str(manifest.get("name", os.path.splitext(os.path.basename(path))[0])),
         )
-        doc.dpi = float(manifest.get("dpi", 96.0))
+        doc.dpi = max(1.0, float(manifest.get("dpi", 96.0)))
         bg = manifest.get("background")
-        doc.background = tuple(int(c) for c in bg) if bg is not None else None  # type: ignore[assignment]
-        doc.guides = [Guide(g["orientation"], float(g["position"])) for g in manifest.get("guides", [])]
+        if isinstance(bg, (list, tuple)) and len(bg) in (3, 4):
+            vals = [max(0, min(255, int(c))) for c in bg]
+            if len(vals) == 3:
+                vals.append(255)
+            doc.background = (vals[0], vals[1], vals[2], vals[3])
+        else:
+            doc.background = None
+        doc.guides = [Guide(str(g["orientation"]), float(g["position"])) for g in manifest.get("guides", [])]
         doc.source_path = manifest.get("source_path")
         doc.settings = dict(manifest.get("settings", {}))
         doc.layers = [_layer_from_dict(ld, zf) for ld in manifest.get("layers", [])]
@@ -179,7 +221,9 @@ def load_project(path: str) -> Document:
         if doc.active_id and doc.get(doc.active_id) is None:
             doc.active_id = doc.layers[-1].id if doc.layers else None
         if manifest.get("selection") and manifest["selection"] in zf.namelist():
-            doc.selection = _decode_png(zf.read(manifest["selection"]), "L")
+            sel = _decode_png(zf.read(manifest["selection"]), "L")
+            if sel.shape == (doc.height, doc.width):
+                doc.selection = sel
         for k, v in manifest.get("metadata", {}).items():
             if isinstance(v, dict) and "bin" in v and v["bin"] in zf.namelist():
                 doc.metadata[k] = zf.read(v["bin"])
@@ -193,17 +237,15 @@ def load_project(path: str) -> Document:
 # Autosave & Crash Recovery
 # ----------------------------------------------------------------------------
 def autosave_dir() -> str:
-    base = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
-    if not base:
-        base = os.path.expanduser("~/.local/share/LaserCraftStudio")
-    path = os.path.join(base, "autosave")
+    path = os.path.join(user_config_dir(), "autosave")
     os.makedirs(path, exist_ok=True)
     return path
 
 
 def autosave_path_for(doc_key: str) -> str:
-    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in doc_key)[:64] or "untitled"
-    return os.path.join(autosave_dir(), f"{safe}.lcproj")
+    slug = _safe_slug(doc_key, 48)
+    digest = hashlib.sha256(doc_key.encode("utf-8", errors="replace")).hexdigest()[:10]
+    return os.path.join(autosave_dir(), f"{slug}_{digest}.lcproj")
 
 
 def write_autosave(doc: Document, doc_key: str) -> str:

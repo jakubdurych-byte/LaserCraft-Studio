@@ -57,6 +57,12 @@ class CanvasTool(QObject):
     def key_press(self, event: QKeyEvent) -> bool:
         return False
 
+    def key_release(self, event: QKeyEvent) -> bool:
+        return False
+
+    def handles_right_click(self) -> bool:
+        return False
+
     def paint_overlay(self, painter: QPainter) -> None:
         """Draw tool-specific overlays in **widget coordinates** (use ``canvas.doc_to_widget``)."""
         pass

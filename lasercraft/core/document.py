@@ -86,7 +86,9 @@ class RasterLayer(Layer):
     kind = "raster"
 
     def __post_init__(self) -> None:
-        self._render_cache_key: tuple | None = None
+        self._cache_src_ref: np.ndarray | None = None
+        self._cache_mask_ref: np.ndarray | None = None
+        self._cache_adj_key: tuple | None = None
         self._render_cache: np.ndarray | None = None
 
     @property
@@ -100,24 +102,31 @@ class RasterLayer(Layer):
     def bounds(self) -> tuple[float, float, float, float]:
         return (float(self.x), float(self.y), float(self.width), float(self.height))
 
+    def invalidate(self) -> None:
+        """Clear cached rendered array and QImage after in-place pixel edits."""
+        self._cache_src_ref = None
+        self._cache_mask_ref = None
+        self._cache_adj_key = None
+        self._render_cache = None
+        if hasattr(self, "_qimage_cache"):
+            delattr(self, "_qimage_cache")
+
     def clone(self, fresh_id: bool = False) -> "RasterLayer":
         dup: RasterLayer = super().clone(fresh_id)  # type: ignore[assignment]
         dup.adjustments = [copy.deepcopy(a) for a in self.adjustments]
-        dup._render_cache_key = self._render_cache_key
-        dup._render_cache = self._render_cache
+        # Never pin cached rendered arrays or QImages inside undo/redo snapshots
+        dup.invalidate()
         return dup
-
-    def _cache_key(self) -> tuple:
-        return (
-            id(self.image),
-            id(self.mask) if self.mask is not None else None,
-            tuple(a.cache_key() for a in self.adjustments),
-        )
 
     def rendered(self) -> np.ndarray:
         """Pixels after applying the adjustment stack and the layer mask (cached)."""
-        key = self._cache_key()
-        if self._render_cache is not None and self._render_cache_key == key:
+        adj_key = tuple(a.cache_key() for a in self.adjustments)
+        if (
+            self._render_cache is not None
+            and self._cache_src_ref is self.image
+            and self._cache_mask_ref is self.mask
+            and self._cache_adj_key == adj_key
+        ):
             return self._render_cache
         out = self.image
         active = [a for a in self.adjustments if a.enabled]
@@ -126,9 +135,13 @@ class RasterLayer(Layer):
 
             out = apply_stack(out, active)
         if self.mask is not None and self.mask.shape[:2] == out.shape[:2]:
-            out = out.copy()
-            out[:, :, 3] = (out[:, :, 3].astype(np.uint16) * self.mask // 255).astype(np.uint8)
-        self._render_cache_key = key
+            m2d = self.mask[:, :, 0] if self.mask.ndim == 3 else self.mask
+            if m2d.ndim == 2:
+                out = out.copy()
+                out[:, :, 3] = (out[:, :, 3].astype(np.uint16) * m2d // 255).astype(np.uint8)
+        self._cache_src_ref = self.image
+        self._cache_mask_ref = self.mask
+        self._cache_adj_key = adj_key
         self._render_cache = out
         return out
 
@@ -150,6 +163,8 @@ class VectorLayer(Layer):
             if not s.visible:
                 continue
             r = s.bounds()
+            if r.isNull():
+                continue
             rect = r if rect is None else rect.united(r)
         if rect is None:
             return None
@@ -197,6 +212,7 @@ class DocState:
     selection: np.ndarray | None
     background: tuple[int, int, int, int] | None
     guides: list[Guide]
+    dpi: float = 96.0
 
     def arrays(self) -> Iterator[np.ndarray]:
         if self.selection is not None:
@@ -219,6 +235,7 @@ class Document:
     """A multi-layer image/vector document. Layer lists are ordered bottom -> top."""
 
     def __init__(self, width: int, height: int, name: str = "Untitled") -> None:
+        self.id: str = new_id()
         self.width = int(width)
         self.height = int(height)
         self.name = name
@@ -280,6 +297,48 @@ class Document:
             if isinstance(layer, GroupLayer) and any(c.id == layer_id for c in layer.children):
                 return layer
         return None
+
+    def is_effectively_visible(self, layer_or_id: Layer | str | None) -> bool:
+        """Return True iff the layer AND all ancestor GroupLayers are visible."""
+        lyr = layer_or_id if isinstance(layer_or_id, Layer) else self.get(layer_or_id)
+        if lyr is None:
+            return False
+        cur: Layer | None = lyr
+        while cur is not None:
+            if not cur.visible:
+                return False
+            cur = self.parent_of(cur.id)
+        return True
+
+    def is_effectively_locked(self, layer_or_id: Layer | str | None) -> bool:
+        """Return True iff the layer OR any ancestor GroupLayer is locked."""
+        lyr = layer_or_id if isinstance(layer_or_id, Layer) else self.get(layer_or_id)
+        if lyr is None:
+            return False
+        cur: Layer | None = lyr
+        while cur is not None:
+            if cur.locked:
+                return True
+            cur = self.parent_of(cur.id)
+        return False
+
+    def visible_vector_layers(self, unlocked_only: bool = False) -> list[VectorLayer]:
+        """Yield visible VectorLayers respecting ancestor GroupLayer visibility (and optionally lock)."""
+        out: list[VectorLayer] = []
+
+        def _walk(container: list[Layer], parent_locked: bool) -> None:
+            for lyr in container:
+                if not lyr.visible:
+                    continue
+                eff_locked = parent_locked or lyr.locked
+                if isinstance(lyr, GroupLayer):
+                    _walk(lyr.children, eff_locked)
+                elif isinstance(lyr, VectorLayer):
+                    if not unlocked_only or not eff_locked:
+                        out.append(lyr)
+
+        _walk(self.layers, False)
+        return out
 
     @property
     def active_layer(self) -> Layer | None:
@@ -354,7 +413,8 @@ class Document:
         return True
 
     def group_layers(self, layer_ids: list[str], name: str = "Group") -> GroupLayer | None:
-        hits = [self.find(i) for i in layer_ids]
+        unique_ids = list(dict.fromkeys(layer_ids))
+        hits = [self.find(i) for i in unique_ids]
         hits = [h for h in hits if h]
         if not hits:
             return None
@@ -377,7 +437,12 @@ class Document:
         container.pop(idx)
         for i, child in enumerate(group.children):
             container.insert(idx + i, child)
-        self.active_id = group.children[-1].id if group.children else None
+        if group.children:
+            self.active_id = group.children[-1].id
+        elif container:
+            self.active_id = container[min(idx, len(container) - 1)].id
+        else:
+            self.active_id = self.layers[-1].id if self.layers else None
         return True
 
     def unique_layer_name(self, base: str) -> str:
@@ -421,6 +486,7 @@ class Document:
             selection=self.selection,
             background=self.background,
             guides=[Guide(g.orientation, g.position) for g in self.guides],
+            dpi=self.dpi,
         )
 
     def restore(self, state: DocState) -> None:
@@ -431,6 +497,7 @@ class Document:
         self.selection = state.selection
         self.background = state.background
         self.guides = [Guide(g.orientation, g.position) for g in state.guides]
+        self.dpi = getattr(state, "dpi", 96.0)
 
     # --- rendering ---------------------------------------------------------------
     def composite(self, scale: float = 1.0, include_background: bool = True) -> np.ndarray:

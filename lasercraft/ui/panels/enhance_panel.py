@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
-from PyQt6.QtWidgets import QCheckBox, QGridLayout, QLabel, QSpinBox, QWidget
+from PyQt6.QtWidgets import QCheckBox, QGridLayout, QLabel, QMessageBox, QSpinBox, QWidget
 
 from lasercraft.core.controller import DocumentController
 from lasercraft.core.document import RasterLayer
@@ -26,7 +26,7 @@ class EnhancePanel(PanelPage):
             ("Pixel Art (EPX / Crisp)", "pixel_art"),
             ("Text & Documents", "document"),
             ("Laser Engraving Prep", "laser"),
-        ], "photo")
+        ], "photo", on_change=self._on_preset_changed)
         s_up.addRow("Preset", self.cmb_preset)
 
         self.cmb_scale = combo([
@@ -34,7 +34,7 @@ class EnhancePanel(PanelPage):
             ("2× Upscale", 2.0),
             ("4× Upscale", 4.0),
             ("Custom Dimensions", 0.0),
-        ], 2.0)
+        ], 2.0, on_change=self._on_scale_changed)
         s_up.addRow("Scale", self.cmb_scale)
 
         self.sp_w = QSpinBox()
@@ -43,7 +43,9 @@ class EnhancePanel(PanelPage):
         self.sp_h = QSpinBox()
         self.sp_h.setRange(16, 8192)
         self.sp_h.setValue(1080)
-        s_up.addRow("Custom W × H", self._pair(self.sp_w, self.sp_h))
+        self._custom_size_row = self._pair(self.sp_w, self.sp_h)
+        self._custom_size_row.setEnabled(False)
+        s_up.addRow("Custom W × H", self._custom_size_row)
 
         self.cmb_method = combo([
             ("Auto (Best for Preset)", "auto"),
@@ -96,6 +98,21 @@ class EnhancePanel(PanelPage):
     def set_controller(self, ctrl: DocumentController | None) -> None:
         self.ctrl = ctrl
 
+    def _on_preset_changed(self, preset_key: str) -> None:
+        from lasercraft.raster.enhance import ENHANCE_PRESETS
+
+        spec = ENHANCE_PRESETS.get(preset_key)
+        if not spec:
+            return
+        defs = spec.get("defaults", {})
+        self.sl_sharp.setValue(float(defs.get("sharpen", 35.0)))
+        self.sl_denoise.setValue(float(defs.get("denoise", 20.0)))
+        self.sl_detail.setValue(float(defs.get("detail", 25.0)))
+        self.sl_deblur.setValue(float(defs.get("deblur", 0.0)))
+
+    def _on_scale_changed(self, scale_val: float) -> None:
+        self._custom_size_row.setEnabled(float(scale_val) == 0.0)
+
     def _refresh_models(self) -> None:
         try:
             from lasercraft.ai.manager import get_model_statuses
@@ -112,15 +129,15 @@ class EnhancePanel(PanelPage):
         if not self.ctrl:
             return
         lyr = self.ctrl.doc.active_raster()
-        if not lyr:
+        if not lyr or self.ctrl.doc.is_effectively_locked(lyr):
             return
         from lasercraft.raster.enhance import EnhanceOptions, upscale_and_enhance
 
         scale = float(self.cmb_scale.currentData())
         opts = EnhanceOptions(
             scale=scale if scale > 0 else 1.0,
-            target_width=self.sp_w.value() if scale == 0 else 0,
-            target_height=self.sp_h.value() if scale == 0 else 0,
+            target_width=self.sp_w.value() if scale == 0 else None,
+            target_height=self.sp_h.value() if scale == 0 else None,
             preset=self.cmb_preset.currentData(),
             method=self.cmb_method.currentData(),
             sharpen=self.sl_sharp.int_value(),
@@ -130,29 +147,42 @@ class EnhancePanel(PanelPage):
             restore=self.chk_restore.isChecked(),
         )
         src = lyr.rendered().copy()
+        target_ctrl = self.ctrl
+        target_lyr_id = lyr.id
 
         def _done(res: np.ndarray) -> None:
-            if not self.ctrl:
+            if target_ctrl is not self.ctrl:
+                return
+            tlyr = target_ctrl.doc.get(target_lyr_id)
+            if not isinstance(tlyr, RasterLayer) or target_ctrl.doc.is_effectively_locked(tlyr):
                 return
             nh, nw = res.shape[:2]
-            with self.ctrl.edit(f"Enhance ({opts.preset}, {nw}×{nh})"):
-                lyr.image = res
-                lyr.adjustments.clear()
-                if len(self.ctrl.doc.layers) == 1:
-                    self.ctrl.doc.width, self.ctrl.doc.height = nw, nh
-                    lyr.x = lyr.y = 0
+            with target_ctrl.edit(f"Enhance ({opts.preset}, {nw}×{nh})"):
+                tlyr.image = res
+                tlyr.mask = None
+                tlyr.adjustments.clear()
+                if len(target_ctrl.doc.layers) == 1:
+                    if (target_ctrl.doc.width, target_ctrl.doc.height) != (nw, nh):
+                        target_ctrl.doc.selection = None
+                    target_ctrl.doc.width, target_ctrl.doc.height = nw, nh
+                    tlyr.x = tlyr.y = 0
 
-        self.tasks.run(upscale_and_enhance, src, opts, label=f"Enhancing ({opts.preset})", on_done=_done)
+        def _err(exc: Exception) -> None:
+            QMessageBox.warning(self, "Enhancement Failed", str(exc))
+
+        self.tasks.run(upscale_and_enhance, src, opts, label=f"Enhancing ({opts.preset})", on_done=_done, on_error=_err)
 
     def _run_ai_tool(self, key: str) -> None:
         if not self.ctrl:
             return
         lyr = self.ctrl.doc.active_raster()
-        if not lyr:
+        if not lyr or self.ctrl.doc.is_effectively_locked(lyr):
             return
         from lasercraft.ai import manager
 
         src = lyr.rendered().copy()
+        target_ctrl = self.ctrl
+        target_lyr_id = lyr.id
         fn_map = {
             "ai_enhance": (manager.ai_enhance_image, "AI Smart Enhance"),
             "ai_restore": (manager.ai_restore_image, "AI Image Restore"),
@@ -164,10 +194,17 @@ class EnhancePanel(PanelPage):
         fn, label = fn_map[key]
 
         def _done(res: np.ndarray) -> None:
-            if not self.ctrl:
+            if target_ctrl is not self.ctrl:
                 return
-            with self.ctrl.edit(label, structure=False):
-                lyr.image = res
-                lyr.adjustments.clear()
+            tlyr = target_ctrl.doc.get(target_lyr_id)
+            if not isinstance(tlyr, RasterLayer) or target_ctrl.doc.is_effectively_locked(tlyr):
+                return
+            with target_ctrl.edit(label, structure=False):
+                tlyr.image = res
+                tlyr.mask = None
+                tlyr.adjustments.clear()
 
-        self.tasks.run(fn, src, label=label, on_done=_done)
+        def _err(exc: Exception) -> None:
+            QMessageBox.warning(self, label, str(exc))
+
+        self.tasks.run(fn, src, label=label, on_done=_done, on_error=_err)

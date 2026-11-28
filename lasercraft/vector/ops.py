@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import Iterable
 
-from PyQt6.QtCore import QPointF, QRectF
+from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QPainterPath
 
 from lasercraft.vector.model import (
@@ -92,7 +92,8 @@ def delete_node(shape: PathShape, sp_idx: int, node_idx: int) -> None:
     if len(sp.nodes) < 2:
         shape.subpaths.pop(sp_idx)
     elif len(sp.nodes) == 2 and sp.closed:
-        sp.closed = False
+        if not any(nd.has_in or nd.has_out for nd in sp.nodes):
+            sp.closed = False
 
 
 def convert_node_kind(shape: PathShape, sp_idx: int, node_idx: int, kind: str) -> None:
@@ -192,7 +193,15 @@ def join_subpaths(shape: PathShape, sp_a: int, end_a: bool, sp_b: int, end_b: bo
     if not (0 <= sp_a < len(shape.subpaths) and 0 <= sp_b < len(shape.subpaths)):
         return
     if sp_a == sp_b:
-        shape.subpaths[sp_a].closed = True
+        sp = shape.subpaths[sp_a]
+        if len(sp.nodes) > 2:
+            first, last = sp.nodes[0], sp.nodes[-1]
+            if math.hypot(first.x - last.x, first.y - last.y) < 1e-3:
+                if last.has_in:
+                    first.in_x = first.x + (last.in_x - last.x)
+                    first.in_y = first.y + (last.in_y - last.y)
+                sp.nodes.pop()
+        sp.closed = True
         return
 
     a = shape.subpaths[sp_a]
@@ -210,9 +219,15 @@ def join_subpaths(shape: PathShape, sp_a: int, end_a: bool, sp_b: int, end_b: bo
         last_a = merged_nodes[-1]
         first_b = b_oriented.nodes[0]
         if math.hypot(last_a.x - first_b.x, last_a.y - first_b.y) < 1e-3:
-            last_a.out_x, last_a.out_y = first_b.out_x, first_b.out_y
+            if first_b.has_out:
+                last_a.out_x = last_a.x + (first_b.out_x - first_b.x)
+                last_a.out_y = last_a.y + (first_b.out_y - first_b.y)
+            else:
+                last_a.out_x, last_a.out_y = last_a.x, last_a.y
             merged_nodes.extend(b_oriented.nodes[1:])
         else:
+            last_a.out_x, last_a.out_y = last_a.x, last_a.y
+            first_b.in_x, first_b.in_y = first_b.x, first_b.y
             merged_nodes.extend(b_oriented.nodes)
     else:
         merged_nodes.extend(b_oriented.nodes)
@@ -385,8 +400,10 @@ def boolean_op(shapes: list[Shape], op: str) -> PathShape | None:
     sps = qpath_to_subpaths(acc)
     if not sps:
         return None
+    st = shapes[0].style.copy()
+    st.fill_rule = "evenodd" if acc.fillRule() == Qt.FillRule.OddEvenFill else "nonzero"
     return PathShape(
-        style=shapes[0].style.copy(),
+        style=st,
         name=f"{op.capitalize()} Path",
         subpaths=sps,
     )
@@ -502,7 +519,12 @@ def _fit_smooth_handles(nodes: list[Node], closed: bool, tension: float = 0.25, 
         nd.kind = "smooth"
 
 
-def simplify_path(shape: PathShape, tolerance: float = 1.0, fit_curves: bool = True) -> PathShape:
+def simplify_path(
+    shape: PathShape,
+    tolerance: float = 1.0,
+    fit_curves: bool = True,
+    force_fit: bool = False,
+) -> PathShape:
     """Simplify a :class:`PathShape` using Ramer-Douglas-Peucker and optional smooth cubic fitting."""
     dup = shape.to_path_shape()
     if tolerance <= 0:
@@ -524,7 +546,7 @@ def simplify_path(shape: PathShape, tolerance: float = 1.0, fit_curves: bool = T
         else:
             simp = _rdp(pts, tolerance)
         nodes = [Node(x, y) for x, y in simp]
-        if fit_curves and had_curves and len(nodes) >= 3:
+        if fit_curves and (had_curves or force_fit) and len(nodes) >= 3:
             _fit_smooth_handles(nodes, sp.closed)
         new_sps.append(SubPath(nodes, sp.closed))
     dup.subpaths = new_sps
@@ -561,7 +583,7 @@ def smooth_path(shape: PathShape, iterations: int = 1, factor: float = 0.25) -> 
                 nxt.append(pts[-1])
             pts = nxt
         nodes = [Node(x, y) for x, y in pts]
-        _fit_smooth_handles(nodes, sp.closed, tension=f, corner_angle_deg=30.0)
+        _fit_smooth_handles(nodes, sp.closed, tension=f, corner_angle_deg=110.0)
         new_sps.append(SubPath(nodes, sp.closed))
     dup.subpaths = new_sps
     return dup
@@ -579,13 +601,21 @@ def remove_duplicate_points(shape: PathShape, eps: float = 0.25) -> int:
         for nd in sp.nodes[1:]:
             prev = out[-1]
             if math.hypot(nd.x - prev.x, nd.y - prev.y) <= eps:
-                prev.out_x, prev.out_y = nd.out_x, nd.out_y
+                if nd.has_out:
+                    prev.out_x = prev.x + (nd.out_x - nd.x)
+                    prev.out_y = prev.y + (nd.out_y - nd.y)
+                else:
+                    prev.out_x, prev.out_y = prev.x, prev.y
                 removed += 1
             else:
                 out.append(nd)
         if sp.closed and len(out) > 2:
             if math.hypot(out[0].x - out[-1].x, out[0].y - out[-1].y) <= eps:
-                out[0].in_x, out[0].in_y = out[-1].in_x, out[-1].in_y
+                if out[-1].has_in:
+                    out[0].in_x = out[0].x + (out[-1].in_x - out[-1].x)
+                    out[0].in_y = out[0].y + (out[-1].in_y - out[-1].y)
+                else:
+                    out[0].in_x, out[0].in_y = out[0].x, out[0].y
                 out.pop()
                 removed += 1
         if len(out) >= 2:

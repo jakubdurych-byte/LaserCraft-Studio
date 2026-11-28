@@ -182,18 +182,13 @@ def _collinear_overlap(
         return None
 
     ux, uy = ax / len_a, ay / len_a
+    vx, vy = bx / len_b, by / len_b
     # Check parallelism via sin(angle)
-    cross_u = abs(ux * (by / len_b) - uy * (bx / len_b))
+    cross_u = abs(ux * vy - uy * vx)
     if cross_u > 0.05:  # ~2.9 degrees
         return None
 
-    # Perpendicular distance of b1 and b2 to infinite line through a1-a2
-    perp_b1 = abs((b1[0] - a1[0]) * (-uy) + (b1[1] - a1[1]) * ux)
-    perp_b2 = abs((b2[0] - a1[0]) * (-uy) + (b2[1] - a1[1]) * ux)
-    if perp_b1 > tol or perp_b2 > tol:
-        return None
-
-    # Project b1, b2 onto a1-a2 axis
+    # Project b1, b2 onto a1-a2 axis to find overlap interval
     t1 = (b1[0] - a1[0]) * ux + (b1[1] - a1[1]) * uy
     t2 = (b2[0] - a1[0]) * ux + (b2[1] - a1[1]) * uy
     lo = max(0.0, min(t1, t2))
@@ -204,6 +199,12 @@ def _collinear_overlap(
 
     p_lo = (a1[0] + lo * ux, a1[1] + lo * uy)
     p_hi = (a1[0] + hi * ux, a1[1] + hi * uy)
+    # Check symmetric perpendicular distance at the overlap interval endpoints
+    perp_lo = abs((p_lo[0] - b1[0]) * (-vy) + (p_lo[1] - b1[1]) * vx)
+    perp_hi = abs((p_hi[0] - b1[0]) * (-vy) + (p_hi[1] - b1[1]) * vx)
+    if perp_lo > tol or perp_hi > tol:
+        return None
+
     return (p_lo, p_hi)
 
 
@@ -217,6 +218,8 @@ class _IndexedSegment:
     seg_index: int
     subpath_len: int
     subpath_closed: bool
+    cum_len: float = 0.0
+    subpath_total_len: float = 0.0
 
 
 def _has_visible_stroke(shape: Shape) -> bool:
@@ -264,10 +267,7 @@ def validate_layers(
         if not layer.visible:
             continue
 
-        for leaf, parent_matrix in iter_leaf_shapes(layer.shapes):
-            if not leaf.visible:
-                continue
-
+        for leaf, parent_matrix in iter_leaf_shapes(layer.shapes, visible_only=True):
             has_stroke = _has_visible_stroke(leaf)
             has_fill = _has_visible_fill(leaf)
             cut_like = _is_cut_like(leaf, layer)
@@ -282,7 +282,7 @@ def validate_layers(
                 (bounds.center().x(), bounds.center().y()) if not bounds.isNull() else None
             )
 
-            # 1. Zero stroke and zero fill check
+            # 1. Zero stroke and zero fill check — skip invisible shape from cut/collision metrics
             if not has_stroke and not has_fill:
                 report.issues.append(
                     LaserIssue(
@@ -294,6 +294,7 @@ def validate_layers(
                         location=center,
                     )
                 )
+                continue
 
             # 2. Excessive nodes check
             shape_nodes = ps.node_count()
@@ -315,14 +316,14 @@ def validate_layers(
             for sp in ps.subpaths:
                 if not sp.nodes:
                     continue
+                pts = flatten_subpath(sp)
+                if len(pts) < 2:
+                    continue
+
                 subpath_counter += 1
                 sp_key = subpath_counter
                 report.total_paths += 1
                 report.total_nodes += len(sp.nodes)
-
-                pts = flatten_subpath(sp)
-                if len(pts) < 2:
-                    continue
 
                 if first_point is None:
                     first_point = pts[0]
@@ -349,6 +350,7 @@ def validate_layers(
 
                 # Build segments for this subpath
                 sp_segs: list[Segment] = []
+                sp_cum: list[float] = []
                 sp_length = 0.0
                 for idx in range(len(pts) - 1):
                     p1, p2 = pts[idx], pts[idx + 1]
@@ -356,6 +358,7 @@ def validate_layers(
                     if seg_len <= EPS:
                         continue
                     sp_segs.append((p1, p2))
+                    sp_cum.append(sp_length + seg_len * 0.5)
                     sp_length += seg_len
 
                 shape_perimeter += sp_length
@@ -389,20 +392,23 @@ def validate_layers(
                     if found_self_ix:
                         break
 
-                # Index segments for global duplicate & overlap checks
-                for idx, (p1, p2) in enumerate(sp_segs):
-                    all_segments.append(
-                        _IndexedSegment(
-                            p1=p1,
-                            p2=p2,
-                            layer_id=layer.id,
-                            shape_id=leaf.id,
-                            subpath_key=sp_key,
-                            seg_index=idx,
-                            subpath_len=n_segs,
-                            subpath_closed=is_closed,
+                # Index cut/score segments for global duplicate & overlap double-cut checks
+                if cut_like:
+                    for idx, (p1, p2) in enumerate(sp_segs):
+                        all_segments.append(
+                            _IndexedSegment(
+                                p1=p1,
+                                p2=p2,
+                                layer_id=layer.id,
+                                shape_id=leaf.id,
+                                subpath_key=sp_key,
+                                seg_index=idx,
+                                subpath_len=n_segs,
+                                subpath_closed=is_closed,
+                                cum_len=sp_cum[idx],
+                                subpath_total_len=sp_length,
+                            )
                         )
-                    )
 
             # 4. Tiny stray path check (< 2 px perimeter)
             if ps.subpaths and shape_perimeter < 2.0:
@@ -451,12 +457,17 @@ def validate_layers(
                     checked_pairs.add(pair)
 
                     sb = all_segments[j]
-                    # Skip adjacent segments in the same subpath
+                    # Skip adjacent or geodesically close segments in the same subpath
                     if sa.subpath_key == sb.subpath_key:
                         diff = abs(sa.seg_index - sb.seg_index)
                         if diff <= 1:
                             continue
                         if sa.subpath_closed and diff == sa.subpath_len - 1:
+                            continue
+                        geo = abs(sa.cum_len - sb.cum_len)
+                        if sa.subpath_closed and sa.subpath_total_len > EPS:
+                            geo = min(geo, sa.subpath_total_len - geo)
+                        if geo <= max(dup_tolerance, overlap_tolerance) * 2.5:
                             continue
 
                     if _is_duplicate_segment(sa.p1, sa.p2, sb.p1, sb.p2, dup_tolerance):

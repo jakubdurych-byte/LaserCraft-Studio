@@ -46,6 +46,7 @@ class StudioInspector(QWidget):
         self.setMaximumWidth(480)
         self._panels = panels
         self._panel_order = list(panels.keys())
+        self._visible_panels: list[str] = ["properties", "adjustments", "trace"]
         self._active_top: str = "properties"
         self._active_bottom: str = "layers"
         self._layers_collapsed: bool = False
@@ -156,16 +157,20 @@ class StudioInspector(QWidget):
         clean = [p for p in panel_ids if p in self._panel_indices][:3]
         if not clean:
             clean = ["properties"]
+        self._visible_panels = list(clean)
         self.top_nav.set_visible_ids(set(clean))
 
     def set_active_panel(self, pid: str, animate: bool = True) -> None:
         if pid not in self._panel_indices:
             return
         self._active_top = pid
-        # Ensure active tab is visible if not in current contextual set
-        btn = self.top_nav.button(pid)
-        if btn is not None and not btn.isVisible():
-            btn.setVisible(True)
+        # Promote active tab into the visible set while keeping at most 3 tabs (prevents truncation)
+        if pid not in self._visible_panels:
+            if len(self._visible_panels) >= 3:
+                self._visible_panels[-1] = pid
+            else:
+                self._visible_panels.append(pid)
+            self.top_nav.set_visible_ids(set(self._visible_panels))
         self.top_nav.set_active(pid, animate=animate)
         self.top_stack.setCurrentIndex(self._panel_indices[pid])
         self._apply_filter(self.search_field.text())

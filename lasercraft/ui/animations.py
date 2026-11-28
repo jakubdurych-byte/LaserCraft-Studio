@@ -161,6 +161,10 @@ class VerticalWorkflowRail(QWidget):
         self._ind_y: float = 0.0
         self._ind_h: float = 0.0
         self._anim: QVariantAnimation | None = None
+        self._sync_timer = QTimer(self)
+        self._sync_timer.setSingleShot(True)
+        self._sync_timer.setInterval(0)
+        self._sync_timer.timeout.connect(self._sync_indicator)
 
         self.setFixedWidth(64)
         self._lay = QVBoxLayout(self)
@@ -200,6 +204,10 @@ class VerticalWorkflowRail(QWidget):
         btn.setProperty("rail_label", label)
         return btn
 
+    def _sync_indicator(self) -> None:
+        if self._active_id in self._buttons:
+            self.set_active(self._active_id, animate=False)
+
     def set_compact(self, compact: bool) -> None:
         if self._compact == compact:
             return
@@ -211,7 +219,7 @@ class VerticalWorkflowRail(QWidget):
             b.setToolButtonStyle(style)
             b.setFixedHeight(bh)
         if self._active_id:
-            QTimer.singleShot(0, lambda: self.set_active(self._active_id, animate=False))
+            self._sync_timer.start()
 
     def button(self, wid: str) -> QToolButton | None:
         return self._buttons.get(wid) or self._footer_buttons.get(wid)
@@ -226,6 +234,10 @@ class VerticalWorkflowRail(QWidget):
     def set_active(self, wid: str, animate: bool = True) -> None:
         if wid not in self._buttons:
             return
+        if self._anim is not None:
+            self._anim.stop()
+            self._anim.deleteLater()
+            self._anim = None
         self._active_id = wid
         for k, b in self._buttons.items():
             b.setChecked(k == wid)
@@ -240,8 +252,6 @@ class VerticalWorkflowRail(QWidget):
             self.update()
             return
 
-        if self._anim is not None:
-            self._anim.stop()
         sy, sh = self._ind_y, self._ind_h
         anim = QVariantAnimation(self)
         anim.setStartValue(0.0)
@@ -261,12 +271,12 @@ class VerticalWorkflowRail(QWidget):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         if self._active_id in self._buttons:
-            QTimer.singleShot(0, lambda: self.set_active(self._active_id, animate=False))
+            self._sync_timer.start()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
         if self._active_id in self._buttons:
-            QTimer.singleShot(0, lambda: self.set_active(self._active_id, animate=False))
+            self._sync_timer.start()
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
@@ -310,6 +320,10 @@ class AnimatedWorkspaceNav(QWidget):
         self._ind_x: float = 0.0
         self._ind_w: float = 0.0
         self._anim: QVariantAnimation | None = None
+        self._sync_timer = QTimer(self)
+        self._sync_timer.setSingleShot(True)
+        self._sync_timer.setInterval(0)
+        self._sync_timer.timeout.connect(self._sync_indicator)
 
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 2, 0, 4)
@@ -342,15 +356,23 @@ class AnimatedWorkspaceNav(QWidget):
         self.set_active(wid, animate=True)
         self.workspaceSelected.emit(wid)
 
+    def _sync_indicator(self) -> None:
+        if self._active_id in self._buttons:
+            self.set_active(self._active_id, animate=False)
+
     def set_visible_ids(self, visible_ids: set[str]) -> None:
         for wid, btn in self._buttons.items():
             btn.setVisible(wid in visible_ids)
         if self._active_id in self._buttons:
-            QTimer.singleShot(0, lambda: self.set_active(self._active_id, animate=False))
+            self._sync_timer.start()
 
     def set_active(self, wid: str, animate: bool = True) -> None:
         if wid not in self._buttons:
             return
+        if self._anim is not None:
+            self._anim.stop()
+            self._anim.deleteLater()
+            self._anim = None
         self._active_id = wid
         for k, b in self._buttons.items():
             b.setChecked(k == wid)
@@ -369,8 +391,6 @@ class AnimatedWorkspaceNav(QWidget):
             self.update()
             return
 
-        if self._anim is not None:
-            self._anim.stop()
         start_x, start_w = self._ind_x, self._ind_w
         anim = QVariantAnimation(self)
         anim.setStartValue(0.0)
@@ -390,12 +410,12 @@ class AnimatedWorkspaceNav(QWidget):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         if self._active_id in self._buttons:
-            QTimer.singleShot(0, lambda: self.set_active(self._active_id, animate=False))
+            self._sync_timer.start()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
         if self._active_id in self._buttons:
-            QTimer.singleShot(0, lambda: self.set_active(self._active_id, animate=False))
+            self._sync_timer.start()
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
@@ -464,14 +484,16 @@ class AnimatedCollapsibleSection(QWidget):
         self._expanded = on
         self.header.setIcon(icons.icon("chevron_down" if on else "chevron_right"))
 
+        if self._anim is not None:
+            self._anim.stop()
+            self._anim.deleteLater()
+            self._anim = None
+
         dur = effective_duration(165)
         if dur <= 0 or not self.isVisible():
             self.body.setMaximumHeight(16777215 if on else 0)
             self.body.setVisible(on)
             return
-
-        if self._anim is not None:
-            self._anim.stop()
 
         if on:
             self.body.setVisible(True)
@@ -539,13 +561,13 @@ class ToggleSwitch(QAbstractButton):
 
     def __init__(self, checked: bool = False, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self._pos = 1.0 if checked else 0.0
+        self._anim = QPropertyAnimation(self, b"thumb_pos", self)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.setCheckable(True)
         self.setChecked(checked)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFixedSize(36, 20)
-        self._pos = 1.0 if checked else 0.0
-        self._anim = QPropertyAnimation(self, b"thumb_pos", self)
-        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.toggled.connect(self._animate_to)
 
     def _get_pos(self) -> float:
@@ -559,7 +581,9 @@ class ToggleSwitch(QAbstractButton):
 
     def setChecked(self, checked: bool) -> None:  # noqa: N802
         super().setChecked(checked)
-        if not self.isVisible():
+        if not self.isVisible() or self.signalsBlocked():
+            if hasattr(self, "_anim"):
+                self._anim.stop()
             self._pos = 1.0 if checked else 0.0
             self.update()
 
@@ -656,6 +680,7 @@ class _ToastBanner(QWidget):
         self._timer.start(duration_ms)
 
         self._closing = False
+        self._anim: QPropertyAnimation | None = None
         self._fade_in()
 
     def _fade_in(self) -> None:
@@ -675,6 +700,10 @@ class _ToastBanner(QWidget):
             return
         self._closing = True
         self._timer.stop()
+        if self._anim is not None:
+            self._anim.stop()
+            self._anim.deleteLater()
+            self._anim = None
         dur = effective_duration(160)
         if dur <= 0:
             self.closed.emit(self)
@@ -727,8 +756,9 @@ class ToastManager(QObject):
         banner = _ToastBanner(title, message, level, duration_ms, parent=self._host)
         banner.closed.connect(self._remove)
         self._toasts.append(banner)
-        if len(self._toasts) > 4:
-            self._toasts[0].dismiss()
+        active = [b for b in self._toasts if not b._closing]
+        if len(active) > 4:
+            active[0].dismiss()
         banner.show()
         banner.raise_()
         self.reposition()

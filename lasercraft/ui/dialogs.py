@@ -31,6 +31,7 @@ from lasercraft.io.formats import (
     FORMAT_BY_CODE,
     RESIZE_PRESETS,
     ExportOptions,
+    compute_target_size,
     export_image,
     format_output_name,
     preview_export_bytes,
@@ -78,17 +79,17 @@ class NewDocumentDialog(QDialog):
         form.setSpacing(8)
 
         self.ed_name = QLineEdit("Untitled")
-        self.cmb_preset = combo(
-            [
-                ("Full HD (1920 × 1080)", (1920, 1080, 96)),
-                ("Square Social (1080 × 1080)", (1080, 1080, 96)),
-                ("Laser Bed 300×200 mm (96 DPI)", (1134, 756, 96)),
-                ("A4 Print (2480 × 3508 @ 300 DPI)", (2480, 3508, 300)),
-                ("Icon Canvas (512 × 512)", (512, 512, 96)),
-            ],
-            (p.default_doc_width, p.default_doc_height, p.default_doc_dpi),
-            self._on_preset,
-        )
+        presets = [
+            ("Custom", None),
+            ("Full HD (1920 × 1080)", (1920, 1080, 96)),
+            ("Square Social (1080 × 1080)", (1080, 1080, 96)),
+            ("Laser Bed 300×200 mm (96 DPI)", (1134, 756, 96)),
+            ("A4 Print (2480 × 3508 @ 300 DPI)", (2480, 3508, 300)),
+            ("Icon Canvas (512 × 512)", (512, 512, 96)),
+        ]
+        cur_tuple = (p.default_doc_width, p.default_doc_height, p.default_doc_dpi)
+        initial_preset = cur_tuple if any(v == cur_tuple for _, v in presets) else None
+        self.cmb_preset = combo(presets, initial_preset, self._on_preset)
         self.sp_w = QSpinBox()
         self.sp_w.setRange(16, 16384)
         self.sp_w.setValue(p.default_doc_width)
@@ -288,10 +289,12 @@ class ExportDialog(QDialog):
     def _update_preview(self) -> None:
         opts = self.options()
         try:
-            if opts.format == "SVG" and self._svg_content:
-                self.lbl_info.setText(f"SVG vector size: {len(self._svg_content.encode()) / 1024:.1f} KB")
-                return
-            decoded, nbytes = preview_export_bytes(self._rgba, opts, self._metadata)
+            decoded, nbytes = preview_export_bytes(
+                self._rgba,
+                opts,
+                self._metadata,
+                svg_content=self._svg_content if opts.format == "SVG" else None,
+            )
             self._show_rgba(decoded)
             self.lbl_info.setText(f"Estimated size: {nbytes / 1024:.1f} KB  •  {decoded.shape[1]} × {decoded.shape[0]} px")
         except Exception as exc:
@@ -300,7 +303,12 @@ class ExportDialog(QDialog):
     def _do_export(self) -> None:
         opts = self.options()
         spec = FORMAT_BY_CODE[opts.format]
-        fname = format_output_name(opts.naming_template, self._stem, opts.format, self._rgba.shape[1], self._rgba.shape[0])
+        try:
+            tw, th = compute_target_size(self._rgba.shape[1], self._rgba.shape[0], opts)
+            fname = format_output_name(opts.naming_template, self._stem, opts.format, tw, th)
+        except Exception as exc:
+            QMessageBox.critical(self, "Invalid Filename Template", str(exc))
+            return
         default_path = os.path.join(self._default_dir, fname)
         out_path, _ = QFileDialog.getSaveFileName(self, f"Export {spec.code}", default_path, f"{spec.code} (*{spec.ext});;All Files (*)")
         if not out_path:
@@ -320,7 +328,9 @@ class ResizeDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.resize(360, 230)
-        self._ratio = width / max(1, height)
+        safe_w = max(1, int(width))
+        safe_h = max(1, int(height))
+        self._ratio = safe_w / safe_h
         self._sync = False
 
         root = QVBoxLayout(self)
@@ -335,11 +345,11 @@ class ResizeDialog(QDialog):
         form.setSpacing(8)
         self.sp_w = QSpinBox()
         self.sp_w.setRange(1, 16384)
-        self.sp_w.setValue(width)
+        self.sp_w.setValue(safe_w)
         self.sp_w.setSuffix(" px")
         self.sp_h = QSpinBox()
         self.sp_h.setRange(1, 16384)
-        self.sp_h.setValue(height)
+        self.sp_h.setValue(safe_h)
         self.sp_h.setSuffix(" px")
         self.chk_lock = QCheckBox("Lock Aspect Ratio")
         self.chk_lock.setChecked(True)
@@ -364,13 +374,19 @@ class ResizeDialog(QDialog):
     def _w_changed(self, w: int) -> None:
         if not self._sync and self.chk_lock.isChecked():
             self._sync = True
-            self.sp_h.setValue(max(1, int(round(w / self._ratio))))
+            h = max(1, min(16384, int(round(w / self._ratio))))
+            self.sp_h.setValue(h)
+            if int(round(w / self._ratio)) > 16384:
+                self.sp_w.setValue(max(1, min(16384, int(round(h * self._ratio)))))
             self._sync = False
 
     def _h_changed(self, h: int) -> None:
         if not self._sync and self.chk_lock.isChecked():
             self._sync = True
-            self.sp_w.setValue(max(1, int(round(h * self._ratio))))
+            w = max(1, min(16384, int(round(h * self._ratio))))
+            self.sp_w.setValue(w)
+            if int(round(h * self._ratio)) > 16384:
+                self.sp_h.setValue(max(1, min(16384, int(round(w / self._ratio)))))
             self._sync = False
 
 

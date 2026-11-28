@@ -66,6 +66,7 @@ class StudioCanvas(QWidget):
     selectionShapesChanged = pyqtSignal(list)
     exportRequested = pyqtSignal()
     quickActionRequested = pyqtSignal(str)  # align_center | flip_h | rotate_cw | duplicate | delete | group | sel_invert | sel_feather | sel_keep | sel_clear
+    viewFlagsChanged = pyqtSignal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -120,15 +121,19 @@ class StudioCanvas(QWidget):
         self.selected_shape_ids: list[str] = []
 
         self._ants_phase: float = 0.0
-        self._selection_cache_id: int | None = None
+        self._selection_cache_ref: np.ndarray | None = None
+        self._selection_cache_rev: int = -1
         self._selection_contours: list[np.ndarray] = []
         self._ants_timer = QTimer(self)
         self._ants_timer.setInterval(110)
         self._ants_timer.timeout.connect(self._tick_ants)
-        self._ants_timer.start()
 
         self._probe_rev: int = -1
         self._probe_rgba: np.ndarray | None = None
+        self._env_tile_cache: tuple[str, str, bool, QPixmap] | None = None
+        self._hud_icon_buttons: list[tuple[QToolButton, str]] = []
+        self._hover_over_split: bool = False
+        self._hover_over_ruler: bool = False
 
         self._checker_dark = self._make_checker(10, True)
         self._checker_light = self._make_checker(10, False)
@@ -158,9 +163,14 @@ class StudioCanvas(QWidget):
             b.setCheckable(checkable)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(fn)
+            self._hud_icon_buttons.append((b, ic))
             return b
 
-        lay.addWidget(_hud_btn("minus", "Zoom Out (Ctrl+-)", lambda: self.set_zoom(self.zoom / 1.25, animate=True)))
+        def _zoom_step(mult: float) -> None:
+            base = self._target_zoom if self._zoom_anim_active else self._zoom
+            self.set_zoom(base * mult, animate=True)
+
+        lay.addWidget(_hud_btn("minus", "Zoom Out (Ctrl+-)", lambda: _zoom_step(1.0 / 1.25)))
 
         self.hud_zoom_btn = QToolButton(self.hud)
         self.hud_zoom_btn.setObjectName("Flat")
@@ -172,7 +182,7 @@ class StudioCanvas(QWidget):
         self.hud_zoom_btn.clicked.connect(self._show_zoom_popup)
         lay.addWidget(self.hud_zoom_btn)
 
-        lay.addWidget(_hud_btn("plus", "Zoom In (Ctrl+=)", lambda: self.set_zoom(self.zoom * 1.25, animate=True)))
+        lay.addWidget(_hud_btn("plus", "Zoom In (Ctrl+=)", lambda: _zoom_step(1.25)))
         lay.addWidget(_hud_btn("fit", "Fit to Screen (Ctrl+0)", lambda: self.fit_to_screen(animate=True)))
 
         lay.addWidget(vdivider(16))
@@ -203,9 +213,9 @@ class StudioCanvas(QWidget):
         pl = QHBoxLayout(self.proc_pill)
         pl.setContentsMargins(12, 5, 12, 5)
         pl.setSpacing(7)
-        ic = QLabel()
-        ic.setPixmap(icons.pixmap("sparkle", 14, theme.current().accent))
-        pl.addWidget(ic)
+        self._proc_icon_lbl = QLabel()
+        self._proc_icon_lbl.setPixmap(icons.pixmap("sparkle", 14, theme.current().accent))
+        pl.addWidget(self._proc_icon_lbl)
         self.lbl_proc = QLabel("Processing...")
         self.lbl_proc.setStyleSheet("font-weight: 600;")
         pl.addWidget(self.lbl_proc)
@@ -336,12 +346,14 @@ class StudioCanvas(QWidget):
         self.show_grid = checked
         preferences.current().show_grid = checked
         preferences.manager().save(emit=False)
+        self.viewFlagsChanged.emit()
         self.update()
 
     def _toggle_guides(self, checked: bool) -> None:
         self.show_guides = checked
         preferences.current().show_guides = checked
         preferences.manager().save(emit=False)
+        self.viewFlagsChanged.emit()
         self.update()
 
     def _toggle_rulers(self, checked: bool) -> None:
@@ -349,12 +361,14 @@ class StudioCanvas(QWidget):
         preferences.current().show_rulers = checked
         preferences.manager().save(emit=False)
         self._reposition_overlays()
+        self.viewFlagsChanged.emit()
         self.update()
 
     def _toggle_snap(self, checked: bool) -> None:
         self.snap_to_objects = checked
         preferences.current().snap_to_objects = checked
         preferences.manager().save(emit=False)
+        self.viewFlagsChanged.emit()
 
     def _cycle_backdrop(self) -> None:
         order = ("checker", "dark", "gray", "white")
@@ -362,6 +376,7 @@ class StudioCanvas(QWidget):
         self.backdrop = nxt
         preferences.current().canvas_backdrop = nxt
         preferences.manager().save(emit=False)
+        self.viewFlagsChanged.emit()
         self.update()
 
     def _show_env_popup(self) -> None:
@@ -391,12 +406,14 @@ class StudioCanvas(QWidget):
     def _set_canvas_env(self, key: str) -> None:
         preferences.current().canvas_environment = key
         preferences.manager().save(emit=False)
+        self._env_tile_cache = None
         self.update()
 
     def _set_backdrop(self, key: str) -> None:
         self.backdrop = key
         preferences.current().canvas_backdrop = key
         preferences.manager().save(emit=False)
+        self.viewFlagsChanged.emit()
         self.update()
 
     # ------------------------------------------------------------------
@@ -425,36 +442,87 @@ class StudioCanvas(QWidget):
         return float(RULER_SIZE) if self.show_rulers else 0.0
 
     def refresh_theme(self) -> None:
+        self._env_tile_cache = None
+        for btn, ic in self._hud_icon_buttons:
+            btn.setIcon(icons.icon(ic))
+        self._proc_icon_lbl.setPixmap(icons.pixmap("sparkle", 14, theme.current().accent))
         self._sync_overlays()
         self.update()
 
+    def _sync_ants_timer(self) -> None:
+        has_sel = self.doc is not None and self.doc.selection is not None
+        if has_sel and not self._ants_timer.isActive():
+            self._ants_timer.start()
+        elif not has_sel and self._ants_timer.isActive():
+            self._ants_timer.stop()
+
+    def _apply_effective_cursor(self) -> None:
+        if not self.doc:
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+            return
+        if self._panning:
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        elif self._space_held:
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+        elif self._dragging_split or self._hover_over_split:
+            self.setCursor(Qt.CursorShape.SplitHCursor)
+        elif self._hover_over_ruler:
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+        elif self._tool is not None:
+            self.setCursor(self._tool.cursor())
+        else:
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+
     # ------------------------------------------------------------------
     def set_controller(self, ctrl: DocumentController | None, fit: bool = True) -> None:
+        if self._tool is not None:
+            self._tool.deactivate()
         if self.controller is not None:
-            for sig in (self.controller.changed, self.controller.previewChanged, self.controller.selectionChanged):
+            for sig, slot in (
+                (self.controller.changed, self._on_doc_changed),
+                (self.controller.previewChanged, self._on_preview_changed),
+                (self.controller.selectionChanged, self._on_doc_changed),
+            ):
                 try:
-                    sig.disconnect(self._on_doc_changed)
+                    sig.disconnect(slot)
                 except TypeError:
                     pass
         self.controller = ctrl
         self.selected_shape_ids.clear()
         self._probe_rev = -1
         self._probe_rgba = None
-        self._selection_cache_id = None
+        self._selection_cache_ref = None
+        self._selection_cache_rev = -1
         self._selection_contours = []
+        self._dragging_guide = None
+        self._dragging_split = False
+        self.split_enabled = False
+        self._split_before_qimg = None
+        self._overlay_qimg = None
+        self._diagnostic_segments = []
         self._zoom_anim_active = False
         self._zoom_timer.stop()
         if ctrl is not None:
             ctrl.changed.connect(self._on_doc_changed)
-            ctrl.previewChanged.connect(self.update)
+            ctrl.previewChanged.connect(self._on_preview_changed)
             ctrl.selectionChanged.connect(self._on_doc_changed)
             if fit:
                 self.fit_to_screen()
+            if self._tool is not None:
+                self._tool.activate()
+        self.selectionShapesChanged.emit([])
+        self._sync_ants_timer()
+        self._apply_effective_cursor()
         self._sync_overlays()
+        self.update()
+
+    def _on_preview_changed(self) -> None:
+        self._probe_rev = -1
         self.update()
 
     def _on_doc_changed(self) -> None:
         self._probe_rev = -1
+        self._sync_ants_timer()
         self._rebuild_context_bar()
         self.update()
 
@@ -464,9 +532,7 @@ class StudioCanvas(QWidget):
         self._tool = tool
         if tool is not None:
             tool.activate()
-            self.setCursor(tool.cursor())
-        else:
-            self.setCursor(Qt.CursorShape.ArrowCursor)
+        self._apply_effective_cursor()
         self.update()
 
     def set_selected_shapes(self, shape_ids: list[str]) -> None:
@@ -639,12 +705,14 @@ class StudioCanvas(QWidget):
             self.update()
 
     def fit_rect(self, rect: QRectF) -> None:
-        if not self.doc or rect.isEmpty():
+        if not self.doc or rect.isNull():
             return
+        self._zoom_anim_active = False
+        self._zoom_timer.stop()
         r = self.ruler_offset
         avail_w = max(80.0, self.width() - r - 96.0)
         avail_h = max(80.0, self.height() - r - 110.0)
-        z = float(np.clip(min(avail_w / max(1.0, rect.width()), avail_h / max(1.0, rect.height())), 0.05, 32.0))
+        z = float(np.clip(min(avail_w / max(10.0, rect.width()), avail_h / max(10.0, rect.height())), 0.05, 32.0))
         cx, cy = rect.center().x(), rect.center().y()
         self._zoom = self._target_zoom = z
         self._pan = self._target_pan = QPointF((self.width() - r) / 2.0 - cx * z, (self.height() - r) / 2.0 - cy * z)
@@ -706,6 +774,9 @@ class StudioCanvas(QWidget):
     def contextMenuEvent(self, event) -> None:
         if not self.doc:
             return
+        if self._tool and self._tool.handles_right_click():
+            event.accept()
+            return
         menu = QMenu(self)
         menu.addAction(icons.icon("fit"), "Fit to Screen (Ctrl+0)", lambda: self.fit_to_screen(animate=True))
         menu.addAction(icons.icon("actual_size"), "Actual Size (100%)", lambda: self.set_zoom(1.0, animate=True))
@@ -744,19 +815,34 @@ class StudioCanvas(QWidget):
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() == Qt.Key.Key_Space and not event.isAutoRepeat():
             self._space_held = True
-            self.setCursor(Qt.CursorShape.OpenHandCursor)
+            self._apply_effective_cursor()
             return
         if self._tool and self._tool.key_press(event):
             return
+        if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and self.doc:
+            if self.selected_shape_ids:
+                self.quickActionRequested.emit("delete")
+                return
+            if self.doc.selection is not None:
+                self.quickActionRequested.emit("sel_clear")
+                return
         super().keyPressEvent(event)
 
     def keyReleaseEvent(self, event: QKeyEvent) -> None:
         if event.key() == Qt.Key.Key_Space and not event.isAutoRepeat():
             self._space_held = False
-            if not self._panning and self._tool:
-                self.setCursor(self._tool.cursor())
+            self._apply_effective_cursor()
+            return
+        if self._tool and self._tool.key_release(event):
             return
         super().keyReleaseEvent(event)
+
+    def focusOutEvent(self, event) -> None:
+        super().focusOutEvent(event)
+        if self._space_held or self._panning:
+            self._space_held = False
+            self._panning = False
+            self._apply_effective_cursor()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         self.setFocus()
@@ -778,19 +864,22 @@ class StudioCanvas(QWidget):
             if pos.y() < RULER_SIZE and pos.x() > RULER_SIZE:
                 self._dragging_guide = Guide("h", self.widget_to_doc(pos).y())
                 self.show_guides = True
+                self.viewFlagsChanged.emit()
                 self.update()
                 return
             if pos.x() < RULER_SIZE and pos.y() > RULER_SIZE:
                 self._dragging_guide = Guide("v", self.widget_to_doc(pos).x())
                 self.show_guides = True
+                self.viewFlagsChanged.emit()
                 self.update()
                 return
 
-        if self.split_enabled and event.button() == Qt.MouseButton.LeftButton:
-            sx = self.doc_to_widget(QPointF(self.doc.width * self.split_ratio, 0)).x()
-            if abs(pos.x() - sx) <= 14:
+        if self.split_enabled and self._split_before_qimg is not None and event.button() == Qt.MouseButton.LeftButton:
+            doc_rect = self.doc_rect_to_widget(QRectF(0, 0, self.doc.width, self.doc.height))
+            sx = doc_rect.left() + doc_rect.width() * self.split_ratio
+            if abs(pos.x() - sx) <= 14 and doc_rect.top() - 8 <= pos.y() <= doc_rect.bottom() + 8:
                 self._dragging_split = True
-                self.setCursor(Qt.CursorShape.SplitHCursor)
+                self._apply_effective_cursor()
                 return
 
         if event.button() == Qt.MouseButton.MiddleButton or (
@@ -800,11 +889,14 @@ class StudioCanvas(QWidget):
             self._zoom_timer.stop()
             self._panning = True
             self._pan_last = pos
-            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            self._apply_effective_cursor()
             return
 
-        if event.button() == Qt.MouseButton.LeftButton and self._tool:
-            self._tool.mouse_press(self.widget_to_doc(pos), event)
+        if self._tool:
+            if event.button() == Qt.MouseButton.LeftButton:
+                self._tool.mouse_press(self.widget_to_doc(pos), event)
+            elif event.button() == Qt.MouseButton.RightButton and self._tool.handles_right_click():
+                self._tool.mouse_press(self.widget_to_doc(pos), event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         pos = event.position()
@@ -847,6 +939,18 @@ class StudioCanvas(QWidget):
             self.update()
             return
 
+        # Dynamic hover cursor feedback over rulers and split curtain divider
+        over_ruler = self.show_rulers and (pos.x() < RULER_SIZE or pos.y() < RULER_SIZE)
+        over_split = False
+        if self.split_enabled and self._split_before_qimg is not None and not over_ruler:
+            doc_rect = self.doc_rect_to_widget(QRectF(0, 0, self.doc.width, self.doc.height))
+            sx = doc_rect.left() + doc_rect.width() * self.split_ratio
+            over_split = abs(pos.x() - sx) <= 14 and doc_rect.top() - 8 <= pos.y() <= doc_rect.bottom() + 8
+        if over_ruler != self._hover_over_ruler or over_split != self._hover_over_split:
+            self._hover_over_ruler = over_ruler
+            self._hover_over_split = over_split
+            self._apply_effective_cursor()
+
         if self._tool:
             self._tool.mouse_move(doc_pt, event)
         if self.show_rulers:
@@ -854,7 +958,7 @@ class StudioCanvas(QWidget):
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         pos = event.position()
-        if self._dragging_guide is not None:
+        if self._dragging_guide is not None and event.button() == Qt.MouseButton.LeftButton:
             g = self._dragging_guide
             self._dragging_guide = None
             if self.controller and ((g.orientation == "h" and pos.y() > RULER_SIZE) or (g.orientation == "v" and pos.x() > RULER_SIZE)):
@@ -863,18 +967,14 @@ class StudioCanvas(QWidget):
             self.update()
             return
 
-        if self._dragging_split:
+        if self._dragging_split and event.button() == Qt.MouseButton.LeftButton:
             self._dragging_split = False
-            if self._tool:
-                self.setCursor(self._tool.cursor())
+            self._apply_effective_cursor()
             return
 
-        if self._panning:
+        if self._panning and event.button() in (Qt.MouseButton.MiddleButton, Qt.MouseButton.LeftButton):
             self._panning = False
-            if self._space_held:
-                self.setCursor(Qt.CursorShape.OpenHandCursor)
-            elif self._tool:
-                self.setCursor(self._tool.cursor())
+            self._apply_effective_cursor()
             return
 
         if self.doc and self._tool and event.button() == Qt.MouseButton.LeftButton:
@@ -888,18 +988,27 @@ class StudioCanvas(QWidget):
         self._cursor_widget = None
         self._cursor_doc = None
         self._hover_hit = None
+        self._hover_over_ruler = False
+        self._hover_over_split = False
         self.update()
 
     def _sample_pixel(self, x: int, y: int) -> tuple[int, int, int, int]:
         if not self.doc:
             return (0, 0, 0, 0)
-        if len(self.doc.layers) == 1 and isinstance(self.doc.layers[0], RasterLayer):
+        if (
+            len(self.doc.layers) == 1
+            and isinstance(self.doc.layers[0], RasterLayer)
+            and self.doc.layers[0].visible
+            and self.doc.layers[0].opacity >= 0.999
+            and self.doc.background is None
+        ):
             lyr = self.doc.layers[0]
             arr = lyr.rendered()
             lx, ly = x - lyr.x, y - lyr.y
             if 0 <= lx < arr.shape[1] and 0 <= ly < arr.shape[0]:
                 r, g, b, a = arr[ly, lx]
                 return (int(r), int(g), int(b), int(a))
+            return (0, 0, 0, 0)
         if self.controller and self._probe_rev != self.controller.revision:
             self._probe_rgba = self.doc.composite()
             self._probe_rev = self.controller.revision
@@ -912,6 +1021,8 @@ class StudioCanvas(QWidget):
         if self.doc and self.doc.selection is not None:
             self._ants_phase = (self._ants_phase + 1.5) % 12.0
             self.update()
+        else:
+            self._ants_timer.stop()
 
     # ------------------------------------------------------------------
     # Painting — Calm Studio Environment & Crisp Artboard Presence
@@ -922,6 +1033,38 @@ class StudioCanvas(QWidget):
             return pref_env
         return getattr(pal, "canvas_style", "studio_matte")
 
+    def _get_env_tile(self, env: str, pal: theme.ThemeSpec) -> QPixmap:
+        key_col = pal.text_faint if env == "micro_dots" else (pal.accent if pal.dark else pal.border_strong)
+        if self._env_tile_cache is not None:
+            c_env, c_col, c_dark, c_pm = self._env_tile_cache
+            if c_env == env and c_col == key_col and c_dark == pal.dark:
+                return c_pm
+        if env == "micro_dots":
+            step = 24
+            pm = QPixmap(step, step)
+            pm.fill(Qt.GlobalColor.transparent)
+            p = QPainter(pm)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            col = QColor(key_col)
+            col.setAlpha(28 if pal.dark else 38)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(col)
+            p.drawEllipse(QPointF(step / 2.0, step / 2.0), 0.9, 0.9)
+            p.end()
+        else:
+            step = 32
+            pm = QPixmap(step, step)
+            pm.fill(Qt.GlobalColor.transparent)
+            p = QPainter(pm)
+            col = QColor(key_col)
+            col.setAlpha(15 if pal.dark else 24)
+            p.setPen(QPen(col, 1.0))
+            p.drawLine(0, 0, 0, step)
+            p.drawLine(0, 0, step, 0)
+            p.end()
+        self._env_tile_cache = (env, key_col, pal.dark, pm)
+        return pm
+
     def _paint_pasteboard_environment(self, painter: QPainter, pal: theme.ThemeSpec) -> None:
         p = preferences.current()
         env = self._effective_env(pal)
@@ -929,24 +1072,8 @@ class StudioCanvas(QWidget):
             return
         w, h = self.width(), self.height()
         painter.save()
-        if env == "micro_dots" and p.surface_textures:
-            col = QColor(pal.text_faint)
-            col.setAlpha(28 if pal.dark else 38)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(col)
-            step = 24
-            for y in range(step // 2, h, step):
-                for x in range(step // 2, w, step):
-                    painter.drawEllipse(QPointF(x, y), 0.9, 0.9)
-        elif env == "blueprint" and p.surface_textures:
-            col = QColor(pal.accent if pal.dark else pal.border_strong)
-            col.setAlpha(15 if pal.dark else 24)
-            painter.setPen(QPen(col, 1.0))
-            step = 32
-            for x in range(0, w, step):
-                painter.drawLine(x, 0, x, h)
-            for y in range(0, h, step):
-                painter.drawLine(0, y, w, y)
+        if env in ("micro_dots", "blueprint") and p.surface_textures:
+            painter.drawTiledPixmap(self.rect(), self._get_env_tile(env, pal))
         elif env in ("vignette", "studio_matte"):
             rad = QRadialGradient(w * 0.5, h * 0.46, max(w, h) * 0.68)
             c_mid = QColor(pal.panel if pal.dark else "#ffffff")
@@ -1016,6 +1143,7 @@ class StudioCanvas(QWidget):
             split_x = doc_rect.left() + doc_rect.width() * self.split_ratio
             painter.save()
             painter.setClipRect(QRectF(doc_rect.left(), doc_rect.top(), split_x - doc_rect.left(), doc_rect.height()))
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, self._zoom < 3.0)
             painter.drawImage(doc_rect, self._split_before_qimg)
             painter.restore()
 
@@ -1072,7 +1200,8 @@ class StudioCanvas(QWidget):
         painter.drawRect(doc_rect)
 
         if self.show_grid and self.grid_spacing * self._zoom >= 6.0:
-            self._paint_grid(painter, doc_rect, self.grid_spacing, QColor(255, 255, 255, 28 if pal.dark else 42))
+            grid_col = QColor(0, 0, 0, 34) if (self.backdrop == "white" or (self.backdrop == "checker" and not pal.dark)) else QColor(255, 255, 255, 32)
+            self._paint_grid(painter, doc_rect, self.grid_spacing, grid_col)
         if self.show_pixel_grid and self._zoom >= 8.0:
             self._paint_grid(painter, doc_rect, 1, QColor(128, 128, 128, 52))
 
@@ -1088,7 +1217,9 @@ class StudioCanvas(QWidget):
             self._paint_selection(painter)
 
         if self._tool:
+            painter.save()
             self._tool.paint_overlay(painter)
+            painter.restore()
 
         if self.show_rulers:
             painter.restore()
@@ -1123,20 +1254,28 @@ class StudioCanvas(QWidget):
 
     def _paint_grid(self, painter: QPainter, doc_rect: QRectF, step: int, color: QColor) -> None:
         assert self.doc is not None
+        if step <= 0:
+            return
         painter.save()
         painter.setPen(QPen(color, 1.0))
-        x = step
-        while x < self.doc.width:
-            wx = self.doc_to_widget(QPointF(x, 0)).x()
-            if 0 <= wx <= self.width():
-                painter.drawLine(QPointF(wx, doc_rect.top()), QPointF(wx, doc_rect.bottom()))
-            x += step
-        y = step
-        while y < self.doc.height:
-            wy = self.doc_to_widget(QPointF(0, y)).y()
-            if 0 <= wy <= self.height():
-                painter.drawLine(QPointF(doc_rect.left(), wy), QPointF(doc_rect.right(), wy))
-            y += step
+        vis_tl = self.widget_to_doc(QPointF(self.ruler_offset, self.ruler_offset))
+        vis_br = self.widget_to_doc(QPointF(float(self.width()), float(self.height())))
+        x0 = max(step, int(math.floor(max(0.0, vis_tl.x()) / step)) * step)
+        x1 = min(self.doc.width, int(math.ceil(min(float(self.doc.width), vis_br.x()))))
+        y0 = max(step, int(math.floor(max(0.0, vis_tl.y()) / step)) * step)
+        y1 = min(self.doc.height, int(math.ceil(min(float(self.doc.height), vis_br.y()))))
+        top_y = max(self.ruler_offset, doc_rect.top())
+        bot_y = min(float(self.height()), doc_rect.bottom())
+        left_x = max(self.ruler_offset, doc_rect.left())
+        right_x = min(float(self.width()), doc_rect.right())
+        for x in range(x0, x1, step):
+            wx = self.doc_to_widget(QPointF(float(x), 0.0)).x()
+            if left_x <= wx <= right_x:
+                painter.drawLine(QPointF(wx, top_y), QPointF(wx, bot_y))
+        for y in range(y0, y1, step):
+            wy = self.doc_to_widget(QPointF(0.0, float(y))).y()
+            if top_y <= wy <= bot_y:
+                painter.drawLine(QPointF(left_x, wy), QPointF(right_x, wy))
         painter.restore()
 
     def _paint_guides(self, painter: QPainter) -> None:
@@ -1162,8 +1301,10 @@ class StudioCanvas(QWidget):
     def _paint_selection(self, painter: QPainter) -> None:
         assert self.doc is not None and self.doc.selection is not None
         sel = self.doc.selection
-        if self._selection_cache_id != id(sel):
-            self._selection_cache_id = id(sel)
+        cur_rev = self.controller.revision if self.controller else -1
+        if self._selection_cache_ref is not sel or self._selection_cache_rev != cur_rev:
+            self._selection_cache_ref = sel
+            self._selection_cache_rev = cur_rev
             binary = (sel >= 128).astype(np.uint8) * 255
             cnts, _ = cv2.findContours(binary, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
             self._selection_contours = [c.reshape(-1, 2) for c in cnts if len(c) >= 2]

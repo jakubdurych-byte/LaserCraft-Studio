@@ -31,7 +31,9 @@ from lasercraft.io.formats import (
     EXPORT_PRESETS,
     FORMAT_BY_CODE,
     RESIZE_PRESETS,
+    SUPPORTED_INPUT_EXTENSIONS,
     ExportOptions,
+    compute_target_size,
     export_image,
     format_output_name,
     load_image,
@@ -187,6 +189,15 @@ class ConvertWorkspace(QWidget):
         self._ctrl = ctrl
         if ctrl is not None:
             self._sync_from_active()
+        else:
+            self._rgba = None
+            self._svg_content = None
+            self._metadata = {}
+            self._stem = "Untitled"
+            self.lbl_source_badge.setText("No image loaded")
+            self.lbl_preview.setPixmap(QPixmap())
+            self.lbl_preview.setText("Drop an image here, click 'Open Image...',\nor switch from an open canvas document.")
+            self.lbl_stats.setText("Select a target format on the right to preview size & quality.")
 
     def _sync_from_active(self) -> None:
         if not self._ctrl:
@@ -196,7 +207,7 @@ class ConvertWorkspace(QWidget):
         self._stem = doc.name
         self._source_dir = os.path.dirname(doc.source_path) if doc.source_path else os.path.expanduser("~")
         self._metadata = dict(doc.metadata)
-        vlayers = [l for l in doc.all_layers() if isinstance(l, VectorLayer) and l.visible]
+        vlayers = doc.visible_vector_layers()
         if vlayers:
             from lasercraft.vector.svg_io import export_svg
 
@@ -273,15 +284,18 @@ class ConvertWorkspace(QWidget):
             return
         opts = self._options()
         try:
-            if opts.format == "SVG" and self._svg_content:
-                pm = QPixmap.fromImage(qimage_from_rgba(self._rgba))
-                self.lbl_preview.setPixmap(pm.scaled(460, 420, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
-                self.lbl_stats.setText(f"Vector SVG  ·  Est. {len(self._svg_content.encode()) / 1024:.1f} KB")
-                return
-            decoded, nbytes = preview_export_bytes(self._rgba, opts, self._metadata)
+            decoded, nbytes = preview_export_bytes(
+                self._rgba,
+                opts,
+                self._metadata,
+                svg_content=self._svg_content if opts.format == "SVG" else None,
+            )
             pm = QPixmap.fromImage(qimage_from_rgba(decoded))
             self.lbl_preview.setPixmap(pm.scaled(460, 420, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
-            self.lbl_stats.setText(f"{opts.format}  ·  {decoded.shape[1]} × {decoded.shape[0]} px  ·  Est. {nbytes / 1024:.1f} KB")
+            if opts.format == "SVG" and self._svg_content:
+                self.lbl_stats.setText(f"Vector SVG  ·  {decoded.shape[1]} × {decoded.shape[0]} px  ·  Est. {nbytes / 1024:.1f} KB")
+            else:
+                self.lbl_stats.setText(f"{opts.format}  ·  {decoded.shape[1]} × {decoded.shape[0]} px  ·  Est. {nbytes / 1024:.1f} KB")
         except Exception as exc:
             self.lbl_stats.setText(f"Preview unavailable: {exc}")
 
@@ -291,7 +305,12 @@ class ConvertWorkspace(QWidget):
             return
         opts = self._options()
         spec = FORMAT_BY_CODE[opts.format]
-        fname = format_output_name(opts.naming_template, self._stem, opts.format, self._rgba.shape[1], self._rgba.shape[0])
+        try:
+            tw, th = compute_target_size(self._rgba.shape[1], self._rgba.shape[0], opts)
+            fname = format_output_name(opts.naming_template, self._stem, opts.format, tw, th)
+        except Exception as exc:
+            QMessageBox.critical(self, "Invalid Filename Template", str(exc))
+            return
         out_path, _ = QFileDialog.getSaveFileName(
             self,
             f"Save Converted {spec.code}",
@@ -310,11 +329,19 @@ class ConvertWorkspace(QWidget):
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls():
-            event.acceptProposedAction()
+            for url in event.mimeData().urls():
+                if url.isLocalFile():
+                    p = url.toLocalFile().lower()
+                    if any(p.endswith(e) for e in SUPPORTED_INPUT_EXTENSIONS):
+                        event.acceptProposedAction()
+                        return
+        event.ignore()
 
     def dropEvent(self, event: QDropEvent) -> None:
         for url in event.mimeData().urls():
             if url.isLocalFile():
-                self.load_file(url.toLocalFile())
-                event.acceptProposedAction()
-                return
+                p = url.toLocalFile()
+                if any(p.lower().endswith(e) for e in SUPPORTED_INPUT_EXTENSIONS):
+                    self.load_file(p)
+                    event.acceptProposedAction()
+                    return

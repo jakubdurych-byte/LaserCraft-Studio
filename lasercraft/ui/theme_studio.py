@@ -797,14 +797,25 @@ class ThemeStudioDialog(QDialog):
 
     def _apply_component_mix(self) -> None:
         mgr = theme.manager()
+        pal_spec = mgr.get(self.cmb_mix_palette.currentData())
         mixed = theme.mix_themes(
             self._draft,
-            palette_from=mgr.get(self.cmb_mix_palette.currentData()),
+            palette_from=pal_spec,
             atmosphere_from=mgr.get(self.cmb_mix_atmo.currentData()),
             geometry_from=mgr.get(self.cmb_mix_geom.currentData()),
             typography_from=mgr.get(self.cmb_mix_type.currentData()),
         )
-        self._draft = replace(mixed, name=f"{mgr.get(self.cmb_mix_palette.currentData()).name} Mix", builtin=False)
+        mix_name = f"{pal_spec.name} Mix"
+        base_key = theme._slugify(mix_name)
+        existing_keys = {t.key for t in mgr.all_themes()}
+        key = base_key
+        n = 2
+        while key in existing_keys:
+            key = f"{base_key}_{n}"
+            n += 1
+        self._draft = replace(mixed, name=mix_name, key=key, builtin=False, author="User")
+        for c in self._theme_cards:
+            c.setChecked(False)
         self._load_draft_into_controls()
         self._schedule_preview()
 
@@ -959,6 +970,24 @@ class ThemeStudioDialog(QDialog):
             card.clicked.connect(lambda _=False, s=spec: self._select_preset(s))
             self._gallery_layout.insertWidget(self._gallery_layout.count() - 1, card)
             self._theme_cards.append(card)
+        self._refresh_mixer_combos()
+
+    def _refresh_mixer_combos(self) -> None:
+        if not hasattr(self, "cmb_mix_palette"):
+            return
+        choices = [(t.name, t.key) for t in theme.manager().all_themes()]
+        for cmb in (self.cmb_mix_palette, self.cmb_mix_atmo, self.cmb_mix_geom, self.cmb_mix_type):
+            cur = cmb.currentData()
+            cmb.blockSignals(True)
+            cmb.clear()
+            for label, key in choices:
+                cmb.addItem(label, key)
+            idx = cmb.findData(cur)
+            if idx < 0:
+                idx = cmb.findData(self._draft.key)
+            if idx >= 0:
+                cmb.setCurrentIndex(idx)
+            cmb.blockSignals(False)
 
     def _select_preset(self, spec: theme.ThemeSpec) -> None:
         self._base_spec = spec
@@ -1084,8 +1113,10 @@ class ThemeStudioDialog(QDialog):
     def _on_live_toggled(self, on: bool) -> None:
         if on:
             self._flush_preview()
-        elif self._on_live_preview:
-            self._on_live_preview(self._original_spec)
+        else:
+            self._preview_timer.stop()
+            if self._on_live_preview:
+                self._on_live_preview(self._original_spec)
 
     def _apply_system_theme(self) -> None:
         p = preferences.current()
@@ -1192,6 +1223,7 @@ class ThemeStudioDialog(QDialog):
             self.liveThemeChanged.emit(d)
 
     def _accept_and_apply(self) -> None:
+        self._preview_timer.stop()
         if self._draft.builtin and self._draft != theme.BUILTIN_THEMES.get(self._draft.key):
             custom_name = self._draft.name
             if custom_name == self._base_spec.name:
@@ -1205,6 +1237,7 @@ class ThemeStudioDialog(QDialog):
         self.accept()
 
     def reject(self) -> None:
+        self._preview_timer.stop()
         if not self._accepted and self._on_live_preview:
             self._on_live_preview(self._original_spec)
         super().reject()

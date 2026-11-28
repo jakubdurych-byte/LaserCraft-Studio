@@ -73,6 +73,19 @@ def _strip_ns(tag: str) -> str:
     return tag
 
 
+def _esc_attr(val: Any) -> str:
+    """Escape XML attribute value including single and double quotes."""
+    return escape(str(val), {'"': "&quot;", "'": "&apos;"})
+
+
+def _parse_first_length(val: str | None, default: float = 0.0, ref: float = 100.0) -> float:
+    """Parse the first length token from a potentially whitespace/comma-separated list (e.g. ``<text x='40 55'>``)."""
+    if not val:
+        return default
+    parts = val.replace(",", " ").split()
+    return _parse_length(parts[0], default, ref) if parts else default
+
+
 def _parse_length(val: str | None, default: float = 0.0, ref: float = 100.0) -> float:
     """Convert an SVG length string (with px, mm, cm, in, pt, pc, %) to 96-DPI px."""
     if not val:
@@ -151,11 +164,17 @@ def _parse_color(val: str | None, defs: dict[str, Gradient] | None = None) -> tu
     if s.startswith("#"):
         h = s[1:]
         if len(h) == 3:
-            r, g, b = int(h[0] * 2, 16), int(h[1] * 2, 16), int(h[2] * 2, 16)
-            return f"#{r:02X}{g:02X}{b:02X}", None
+            try:
+                r, g, b = int(h[0] * 2, 16), int(h[1] * 2, 16), int(h[2] * 2, 16)
+                return f"#{r:02X}{g:02X}{b:02X}", None
+            except ValueError:
+                pass
         if len(h) == 4:
-            r, g, b, a = int(h[0] * 2, 16), int(h[1] * 2, 16), int(h[2] * 2, 16), int(h[3] * 2, 16)
-            return f"#{r:02X}{g:02X}{b:02X}", a / 255.0
+            try:
+                r, g, b, a = int(h[0] * 2, 16), int(h[1] * 2, 16), int(h[2] * 2, 16), int(h[3] * 2, 16)
+                return f"#{r:02X}{g:02X}{b:02X}", a / 255.0
+            except ValueError:
+                pass
         if len(h) == 6:
             try:
                 int(h, 16)
@@ -164,6 +183,7 @@ def _parse_color(val: str | None, defs: dict[str, Gradient] | None = None) -> tu
                 pass
         if len(h) == 8:
             try:
+                int(h[:6], 16)
                 a = int(h[6:8], 16) / 255.0
                 return f"#{h[:6].upper()}", a
             except ValueError:
@@ -917,7 +937,7 @@ def _parse_element(
         y2 = _parse_length(elem.attrib.get("y2"), 0.0)
         if "fill" not in props:
             style.fill = None
-        if style.stroke is None:
+        if "stroke" not in props:
             style.stroke = "#000000"
         return LineShape(
             style=style, transform=mat, name=name or "Line", visible=vis, x1=x1, y1=y1, x2=x2, y2=y2
@@ -938,8 +958,8 @@ def _parse_element(
         txt = _extract_text(elem)
         if not txt:
             return None
-        x = _parse_length(elem.attrib.get("x"), 0.0)
-        y = _parse_length(elem.attrib.get("y"), 0.0)
+        x = _parse_first_length(elem.attrib.get("x"), 0.0)
+        y = _parse_first_length(elem.attrib.get("y"), 0.0)
         family = props.get("font-family", "Sans Serif").split(",")[0].strip().strip("'\"") or "Sans Serif"
         fsize = max(1.0, _parse_length(props.get("font-size"), 16.0))
         fw = props.get("font-weight", "").lower()
@@ -987,12 +1007,19 @@ def import_svg(path_or_str: str, is_file: bool = True) -> tuple[float, float, li
 
     w_attr = root.attrib.get("width")
     h_attr = root.attrib.get("height")
-    width = _parse_length(w_attr, vb[2] if vb else 512.0, ref=vb[2] if vb else 512.0)
-    height = _parse_length(h_attr, vb[3] if vb else 512.0, ref=vb[3] if vb else 512.0)
-    if width <= 0:
-        width = vb[2] if vb else 512.0
-    if height <= 0:
-        height = vb[3] if vb else 512.0
+    w_parsed = _parse_length(w_attr, -1.0, ref=vb[2] if vb else 512.0) if w_attr else -1.0
+    h_parsed = _parse_length(h_attr, -1.0, ref=vb[3] if vb else 512.0) if h_attr else -1.0
+    if w_parsed > 0 and h_parsed > 0:
+        width, height = w_parsed, h_parsed
+    elif w_parsed > 0 and vb is not None:
+        width = w_parsed
+        height = w_parsed * (vb[3] / vb[2])
+    elif h_parsed > 0 and vb is not None:
+        height = h_parsed
+        width = h_parsed * (vb[2] / vb[3])
+    else:
+        width = w_parsed if w_parsed > 0 else (vb[2] if vb else 512.0)
+        height = h_parsed if h_parsed > 0 else (vb[3] if vb else 512.0)
 
     # Compute viewBox -> document pixel transform
     vb_matrix = IDENTITY
@@ -1098,7 +1125,7 @@ class _SvgExporter:
         gid = f"grad_{self._grad_counter}"
         p = self.precision
         stops_xml = "".join(
-            f'<stop offset="{_fmt(s.offset * 100.0, p)}%" stop-color="{escape(s.color)}"'
+            f'<stop offset="{_fmt(s.offset * 100.0, p)}%" stop-color="{_esc_attr(s.color)}"'
             + (f' stop-opacity="{_fmt(s.opacity, 3)}"' if s.opacity < 1.0 - 1e-4 else "")
             + "/>"
             for s in g.stops
@@ -1126,23 +1153,23 @@ class _SvgExporter:
 
     def _style_attrs(self, st: Style) -> list[str]:
         p = self.precision
-        attrs = [f'fill="{escape(self._paint_attr(st.fill))}"']
+        attrs = [f'fill="{_esc_attr(self._paint_attr(st.fill))}"']
         if st.fill is not None and st.fill_rule == "evenodd":
             attrs.append('fill-rule="evenodd"')
         if st.fill is not None and st.fill_opacity < 1.0 - 1e-4 and not self.laser_friendly:
             attrs.append(f'fill-opacity="{_fmt(st.fill_opacity, 3)}"')
         if st.stroke is not None and st.stroke_width > 0:
-            attrs.append(f'stroke="{escape(self._paint_attr(st.stroke))}"')
+            attrs.append(f'stroke="{_esc_attr(self._paint_attr(st.stroke))}"')
             attrs.append(f'stroke-width="{_fmt(st.stroke_width, p)}"')
             if st.stroke_opacity < 1.0 - 1e-4 and not self.laser_friendly:
                 attrs.append(f'stroke-opacity="{_fmt(st.stroke_opacity, 3)}"')
             if not self.laser_friendly:
                 if st.line_cap != "butt":
-                    attrs.append(f'stroke-linecap="{escape(st.line_cap)}"')
+                    attrs.append(f'stroke-linecap="{_esc_attr(st.line_cap)}"')
                 if st.line_join != "miter":
-                    attrs.append(f'stroke-linejoin="{escape(st.line_join)}"')
-                if st.dash:
-                    attrs.append(f'stroke-dasharray="{",".join(_fmt(d, p) for d in st.dash)}"')
+                    attrs.append(f'stroke-linejoin="{_esc_attr(st.line_join)}"')
+            if st.dash:
+                attrs.append(f'stroke-dasharray="{",".join(_fmt(d, p) for d in st.dash)}"')
         else:
             attrs.append('stroke="none"')
         if st.opacity < 1.0 - 1e-4 and not self.laser_friendly:
@@ -1171,7 +1198,7 @@ class _SvgExporter:
 
         common: list[str] = []
         if shape.name:
-            common.append(f'data-name="{escape(shape.name)}"')
+            common.append(f'data-name="{_esc_attr(shape.name)}"')
         tf = _matrix_to_svg(shape.transform, max(4, p))
         if tf:
             common.append(f'transform="{tf}"')
@@ -1190,11 +1217,15 @@ class _SvgExporter:
         s_attrs = self._style_attrs(shape.style)
 
         if isinstance(shape, RectShape):
+            rx_x = shape.x + shape.w if shape.w < 0 else shape.x
+            rx_y = shape.y + shape.h if shape.h < 0 else shape.y
+            rw = abs(shape.w)
+            rh = abs(shape.h)
             attrs = [
-                f'x="{_fmt(shape.x, p)}"',
-                f'y="{_fmt(shape.y, p)}"',
-                f'width="{_fmt(shape.w, p)}"',
-                f'height="{_fmt(shape.h, p)}"',
+                f'x="{_fmt(rx_x, p)}"',
+                f'y="{_fmt(rx_y, p)}"',
+                f'width="{_fmt(rw, p)}"',
+                f'height="{_fmt(rh, p)}"',
             ]
             if shape.rx > 0:
                 attrs.append(f'rx="{_fmt(shape.rx, p)}"')
@@ -1206,8 +1237,8 @@ class _SvgExporter:
             attrs = [
                 f'cx="{_fmt(shape.cx, p)}"',
                 f'cy="{_fmt(shape.cy, p)}"',
-                f'rx="{_fmt(shape.rx, p)}"',
-                f'ry="{_fmt(shape.ry, p)}"',
+                f'rx="{_fmt(abs(shape.rx), p)}"',
+                f'ry="{_fmt(abs(shape.ry), p)}"',
             ]
             return f"{indent}<ellipse {' '.join(attrs + s_attrs + common)}/>"
 
@@ -1224,7 +1255,7 @@ class _SvgExporter:
             attrs = [
                 f'x="{_fmt(shape.x, p)}"',
                 f'y="{_fmt(shape.y, p)}"',
-                f'font-family="{escape(shape.font_family)}"',
+                f'font-family="{_esc_attr(shape.font_family)}"',
                 f'font-size="{_fmt(shape.font_size, p)}"',
             ]
             if shape.bold:
@@ -1268,14 +1299,16 @@ def export_svg(
     layers: list[VectorLayer],
     laser_friendly: bool = False,
     precision: int = 2,
+    dpi: float = 96.0,
 ) -> str:
     """Export ``layers`` to a clean, valid SVG 1.1 string.
 
     When ``laser_friendly=True``, shapes and text are converted to clean ``<path>``
-    elements with baked transforms and explicit ``mm`` physical dimensions (at 96 DPI).
+    elements with baked transforms and explicit ``mm`` physical dimensions (at ``dpi``).
     """
     exp = _SvgExporter(precision=precision, laser_friendly=laser_friendly)
     body_lines: list[str] = []
+    used_ids: set[str] = set()
 
     for idx, layer in enumerate(layers):
         if not layer.visible:
@@ -1283,7 +1316,13 @@ def export_svg(
         safe_id = re.sub(r"[^a-zA-Z0-9_-]", "_", layer.name or f"layer_{idx + 1}")
         if not safe_id or not safe_id[0].isalpha():
             safe_id = f"layer_{safe_id}"
-        g_attrs = [f'id="{escape(safe_id)}"', f'data-name="{escape(layer.name)}"']
+        base_id = safe_id
+        suffix = 2
+        while safe_id in used_ids:
+            safe_id = f"{base_id}_{suffix}"
+            suffix += 1
+        used_ids.add(safe_id)
+        g_attrs = [f'id="{_esc_attr(safe_id)}"', f'data-name="{_esc_attr(layer.name)}"']
         if layer.opacity < 1.0 - 1e-4 and not laser_friendly:
             g_attrs.append(f'opacity="{_fmt(layer.opacity, 3)}"')
         shape_lines = [exp.shape_to_xml(sh, "    ") for sh in layer.shapes]
@@ -1293,8 +1332,9 @@ def export_svg(
         body_lines.append("  </g>")
 
     if laser_friendly:
-        w_mm = width * 25.4 / 96.0
-        h_mm = height * 25.4 / 96.0
+        eff_dpi = max(1.0, float(dpi))
+        w_mm = width * 25.4 / eff_dpi
+        h_mm = height * 25.4 / eff_dpi
         w_str = f"{_fmt(w_mm, 3)}mm"
         h_str = f"{_fmt(h_mm, 3)}mm"
     else:

@@ -166,6 +166,8 @@ ADJUSTMENT_SPECS: dict[str, dict[str, Any]] = {
 def _ensure_rgba(img: np.ndarray) -> np.ndarray:
     """Return a contiguous ``(H, W, 4)`` uint8 view/copy of ``img``."""
     arr = np.asarray(img)
+    if arr.ndim < 2 or arr.shape[0] == 0 or arr.shape[1] == 0:
+        raise ValueError(f"Expected non-empty 2D, RGB, or RGBA image array, got shape {arr.shape}")
     if arr.dtype != np.uint8:
         arr = np.clip(arr, 0, 255).astype(np.uint8)
     if arr.ndim == 2:
@@ -202,20 +204,22 @@ def _rgb_to_hsv_float(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarr
     minc = np.minimum(np.minimum(r, g), b)
     delta = maxc - minc
 
-    h = np.zeros_like(maxc)
-    nz = delta > 1e-6
-    inv_d = np.where(nz, 1.0 / np.where(nz, delta, 1.0), 0.0)
+    zero = np.float32(0.0)
+    one = np.float32(1.0)
+    h = np.zeros_like(maxc, dtype=np.float32)
+    nz = delta > np.float32(1e-6)
+    inv_d = np.where(nz, one / np.where(nz, delta, one), zero).astype(np.float32)
 
     r_max = nz & (maxc == r)
     g_max = nz & (maxc == g) & ~r_max
     b_max = nz & ~r_max & ~g_max
 
-    h = np.where(r_max, 60.0 * (((g - b) * inv_d) % 6.0), h)
-    h = np.where(g_max, 60.0 * (((b - r) * inv_d) + 2.0), h)
-    h = np.where(b_max, 60.0 * (((r - g) * inv_d) + 4.0), h)
-    h = np.mod(h, 360.0)
+    h = np.where(r_max, np.float32(60.0) * (((g - b) * inv_d) % np.float32(6.0)), h)
+    h = np.where(g_max, np.float32(60.0) * (((b - r) * inv_d) + np.float32(2.0)), h)
+    h = np.where(b_max, np.float32(60.0) * (((r - g) * inv_d) + np.float32(4.0)), h)
+    h = np.mod(h, np.float32(360.0)).astype(np.float32)
 
-    s = np.where(maxc > 1e-6, delta / np.where(maxc > 1e-6, maxc, 1.0), 0.0)
+    s = np.where(maxc > np.float32(1e-6), delta / np.where(maxc > np.float32(1e-6), maxc, one), zero).astype(np.float32)
     return h, s, maxc
 
 
@@ -340,31 +344,23 @@ def adjust_basic(
         g = float(np.clip(gamma, 0.2, 3.0))
         rgb = np.power(rgb, 1.0 / g)
 
-    # Hue / Saturation / Vibrance
-    if hue != 0.0 or saturation != 0.0 or vibrance != 0.0:
-        if hue != 0.0:
-            h, s, v = _rgb_to_hsv_float(rgb)
-            h = np.mod(h + float(hue), 360.0)
-            if saturation != 0.0:
-                sat_f = 1.0 + float(np.clip(saturation, -100.0, 100.0)) / 100.0
-                s = np.clip(s * sat_f, 0.0, 1.0)
-            if vibrance != 0.0:
-                vib = float(np.clip(vibrance, -100.0, 100.0)) / 100.0
-                # Boost less-saturated pixels more than already-saturated ones
-                s = np.clip(s + vib * (1.0 - s) * s * 1.5, 0.0, 1.0)
-            rgb = _hsv_to_rgb_float(h, s, v)
-        else:
-            luma = (0.2126 * rgb[:, :, 0] + 0.7152 * rgb[:, :, 1] + 0.0722 * rgb[:, :, 2])[:, :, None]
-            if vibrance != 0.0:
-                vib = float(np.clip(vibrance, -100.0, 100.0)) / 100.0
-                maxc = rgb.max(axis=2, keepdims=True)
-                minc = rgb.min(axis=2, keepdims=True)
-                cur_sat = maxc - minc
-                weight = (1.0 - cur_sat) * vib
-                rgb = luma + (rgb - luma) * (1.0 + weight)
-            if saturation != 0.0:
-                sat_f = 1.0 + float(np.clip(saturation, -100.0, 100.0)) / 100.0
-                rgb = luma + (rgb - luma) * sat_f
+    # Hue / Saturation / Vibrance (unified path avoids discontinuity at hue=0)
+    if hue != 0.0:
+        h, s, v = _rgb_to_hsv_float(rgb)
+        h = np.mod(h + np.float32(hue), np.float32(360.0))
+        rgb = _hsv_to_rgb_float(h, s, v)
+    if saturation != 0.0 or vibrance != 0.0:
+        luma = (0.2126 * rgb[:, :, 0] + 0.7152 * rgb[:, :, 1] + 0.0722 * rgb[:, :, 2])[:, :, None]
+        if vibrance != 0.0:
+            vib = float(np.clip(vibrance, -100.0, 100.0)) / 100.0
+            maxc = rgb.max(axis=2, keepdims=True)
+            minc = rgb.min(axis=2, keepdims=True)
+            cur_sat = maxc - minc
+            weight = (1.0 - cur_sat) * vib
+            rgb = luma + (rgb - luma) * (1.0 + weight)
+        if saturation != 0.0:
+            sat_f = 1.0 + float(np.clip(saturation, -100.0, 100.0)) / 100.0
+            rgb = luma + (rgb - luma) * sat_f
 
     return _pack_rgba(rgb, alpha)
 
@@ -632,7 +628,9 @@ def adjust_noise_reduction(
     elif m == "nlm":
         h_luma = max(1.0, s * 0.18)
         h_color = max(1.0, s * 0.18)
-        denoised = cv2.fastNlMeansDenoisingColored(rgb, None, h_luma, h_color, 7, 21)
+        bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+        denoised_bgr = cv2.fastNlMeansDenoisingColored(bgr, None, h_luma, h_color, 7, 21)
+        denoised = cv2.cvtColor(denoised_bgr, cv2.COLOR_BGR2RGB)
     elif m == "median":
         k = max(3, int(round(3 + (s / 100.0) * 8)) | 1)
         denoised = cv2.medianBlur(rgb, k)
@@ -688,10 +686,9 @@ def adjust_vignette(
     ft = float(np.clip(feather, 0.1, 1.0))
 
     h, w = src.shape[:2]
-    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-    nx = (xx - (w - 1) * 0.5) / max(w * 0.5, 1.0)
-    ny = (yy - (h - 1) * 0.5) / max(h * 0.5, 1.0)
-    r = np.sqrt(nx * nx + ny * ny) / np.sqrt(2.0)  # 0 at center, 1 at corners
+    nx = (np.arange(w, dtype=np.float32) - (w - 1) * 0.5) / max(w * 0.5, 1.0)
+    ny = (np.arange(h, dtype=np.float32) - (h - 1) * 0.5) / max(h * 0.5, 1.0)
+    r = np.sqrt(nx[None, :] * nx[None, :] + ny[:, None] * ny[:, None]) / np.float32(np.sqrt(2.0))  # 0 at center, 1 at corners
 
     # Smooth transition centered at midpoint with width controlled by feather
     lo = max(0.0, mp - ft * 0.5)
@@ -723,7 +720,7 @@ def adjust_threshold(
     if adaptive:
         block = max(11, (min(src.shape[:2]) // 20) | 1)
         block = min(block, 99)
-        c_offset = (int(np.clip(value, 0, 255)) - 128) * 0.15
+        c_offset = (128 - int(np.clip(value, 0, 255))) * 0.15
         bw = cv2.adaptiveThreshold(
             gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, block, c_offset
         )
@@ -850,6 +847,8 @@ def apply_adjustment(rgba: np.ndarray, kind: str, params: dict[str, Any] | None 
         return adjust_invert(rgba)
     # Filter to accepted kwargs so extra UI metadata keys never break execution
     if kind == "curves":
+        if params and "points" in params and "rgb" not in params:
+            merged.pop("rgb", None)
         allowed = {"rgb", "r", "g", "b", "points"}
         filtered = {k: v for k, v in merged.items() if k in allowed}
         return adjust_curves(rgba, **filtered)

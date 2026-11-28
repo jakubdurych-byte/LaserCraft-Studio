@@ -45,7 +45,10 @@ def make_pen(style: Style, bounds: QRectF, cosmetic: bool = False) -> QPen:
     pen.setMiterLimit(style.miter_limit)
     if style.dash:
         w = max(style.stroke_width, 1e-3)
-        pen.setDashPattern([max(0.01, d / w) for d in style.dash])
+        raw = [max(0.01, d / w) for d in style.dash]
+        if len(raw) % 2 == 1:
+            raw = raw + raw
+        pen.setDashPattern(raw)
     pen.setCosmetic(cosmetic or style.non_scaling_stroke)
     return pen
 

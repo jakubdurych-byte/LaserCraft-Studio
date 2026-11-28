@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
-from PyQt6.QtCore import QSize, Qt
-from PyQt6.QtGui import QKeyEvent
+from PyQt6.QtCore import QSize, Qt, QTimer
+from PyQt6.QtGui import QGuiApplication, QKeyEvent
 from PyQt6.QtWidgets import (
     QDialog,
     QFrame,
@@ -43,6 +43,7 @@ class CommandPaletteDialog(QDialog):
         self.setMaximumHeight(460)
         self._commands = commands
         self._filtered: list[CommandItem] = []
+        self._executed: bool = False
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(8, 8, 8, 8)
@@ -79,7 +80,6 @@ class CommandPaletteDialog(QDialog):
         self.list_w.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list_w.setMinimumHeight(280)
         self.list_w.setMaximumHeight(340)
-        self.list_w.itemActivated.connect(lambda _it: self._execute_current())
         self.list_w.itemClicked.connect(lambda _it: self._execute_current())
         lay.addWidget(self.list_w, 1)
 
@@ -105,20 +105,26 @@ class CommandPaletteDialog(QDialog):
         self.list_w.clear()
         self._filtered.clear()
 
+        tokens = q.split()
         scored: list[tuple[int, CommandItem]] = []
         for cmd in self._commands:
-            if not q:
+            if not tokens:
                 scored.append((0, cmd))
                 continue
             title_l = cmd.title.lower()
             cat_l = cmd.category.lower()
             kw_l = cmd.keywords.lower()
+            hay = f"{title_l} {cat_l} {kw_l}"
+            if not all(tok in hay for tok in tokens):
+                continue
             if title_l.startswith(q):
                 scored.append((0, cmd))
             elif q in title_l:
                 scored.append((1, cmd))
-            elif q in cat_l or q in kw_l:
+            elif all(tok in title_l for tok in tokens):
                 scored.append((2, cmd))
+            else:
+                scored.append((3, cmd))
 
         scored.sort(key=lambda pair: pair[0])
         for _score, cmd in scored[:40]:
@@ -156,12 +162,24 @@ class CommandPaletteDialog(QDialog):
         else:
             self.lbl_count.setText("No matching commands")
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            x = max(avail.left() + 8, min(self.x(), avail.right() - self.width() - 8))
+            y = max(avail.top() + 8, min(self.y(), avail.bottom() - self.height() - 8))
+            self.move(x, y)
+
     def _execute_current(self) -> None:
+        if self._executed:
+            return
         row = self.list_w.currentRow()
         if 0 <= row < len(self._filtered):
+            self._executed = True
             cmd = self._filtered[row]
             self.accept()
-            cmd.action()
+            QTimer.singleShot(0, cmd.action)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         key = event.key()

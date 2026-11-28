@@ -76,6 +76,8 @@ ENHANCE_PRESETS: dict[str, dict[str, Any]] = {
 # ----------------------------------------------------------------------------
 def _ensure_rgba(img: np.ndarray) -> np.ndarray:
     arr = np.asarray(img)
+    if arr.ndim < 2 or arr.shape[0] == 0 or arr.shape[1] == 0:
+        raise ValueError(f"Expected non-empty 2D, RGB, or RGBA array, got shape {arr.shape}")
     if arr.dtype != np.uint8:
         arr = np.clip(arr, 0, 255).astype(np.uint8)
     if arr.ndim == 2:
@@ -107,13 +109,15 @@ def _report(progress: ProgressCallback | None, frac: float, text: str) -> None:
 
 def _compute_target_size(h: int, w: int, opts: EnhanceOptions) -> tuple[int, int]:
     """Compute target (width, height) clamped safely to MAX_DIMENSION."""
-    if opts.target_width is not None and opts.target_height is not None:
-        tw, th = int(opts.target_width), int(opts.target_height)
-    elif opts.target_width is not None:
-        tw = int(opts.target_width)
+    tw_set = opts.target_width is not None and int(opts.target_width) > 0
+    th_set = opts.target_height is not None and int(opts.target_height) > 0
+    if tw_set and th_set:
+        tw, th = int(opts.target_width), int(opts.target_height)  # type: ignore[arg-type]
+    elif tw_set:
+        tw = int(opts.target_width)  # type: ignore[arg-type]
         th = max(1, int(round(h * (tw / max(w, 1)))))
-    elif opts.target_height is not None:
-        th = int(opts.target_height)
+    elif th_set:
+        th = int(opts.target_height)  # type: ignore[arg-type]
         tw = max(1, int(round(w * (th / max(h, 1)))))
     else:
         sc = float(max(0.05, opts.scale))
@@ -232,20 +236,22 @@ def restore_image(rgba: np.ndarray) -> np.ndarray:
     """Restore faded/noisy images via auto-levels, gray-world white balance, gentle denoise, and detail recovery."""
     src = _ensure_rgba(rgba)
     rgb = src[:, :, :3].astype(np.float32)
+    opaque = src[:, :, 3] > 10
 
-    # 1. Gentle gray-world white balance (blended 50% so intentional color casts survive)
-    means = rgb.reshape(-1, 3).mean(axis=0)
-    avg_mean = float(means.mean())
-    if avg_mean > 1.0:
-        gains = np.clip(avg_mean / np.maximum(means, 1.0), 0.75, 1.35)
-        gains = 0.5 + 0.5 * gains
-        rgb = np.clip(rgb * gains[None, None, :], 0.0, 255.0)
+    if np.any(opaque):
+        # 1. Gentle gray-world white balance on opaque pixels (blended 50% so intentional casts survive)
+        means = rgb[opaque].mean(axis=0)
+        avg_mean = float(means.mean())
+        if avg_mean > 1.0:
+            gains = np.clip(avg_mean / np.maximum(means, 1.0), 0.75, 1.35)
+            gains = 0.5 + 0.5 * gains
+            rgb = np.clip(rgb * gains[None, None, :], 0.0, 255.0)
 
-    # 2. Robust percentile auto-levels (0.5% - 99.5%)
-    for c in range(3):
-        lo, hi = np.percentile(rgb[:, :, c], [0.5, 99.5])
-        if hi - lo > 8.0:
-            rgb[:, :, c] = np.clip((rgb[:, :, c] - lo) * (255.0 / (hi - lo)), 0.0, 255.0)
+        # 2. Robust percentile auto-levels (0.5% - 99.5%) over opaque pixels
+        for c in range(3):
+            lo, hi = np.percentile(rgb[:, :, c][opaque], [0.5, 99.5])
+            if hi - lo > 8.0:
+                rgb[:, :, c] = np.clip((rgb[:, :, c] - lo) * (255.0 / (hi - lo)), 0.0, 255.0)
 
     rgb_u8 = np.round(rgb).astype(np.uint8)
 
@@ -284,10 +290,11 @@ def _enhance_logo(rgba: np.ndarray, opts: EnhanceOptions) -> np.ndarray:
     out = rgba.copy()
     rgb = out[:, :, :3]
     # Bilateral stair-step removal along crisp graphic edges
-    passes = 2 if opts.denoise >= 25 else 1
-    sig_c = max(20.0, float(np.clip(opts.denoise, 10.0, 100.0)) * 0.9)
-    for _ in range(passes):
-        rgb = cv2.bilateralFilter(rgb, 7, sig_c, 7.0)
+    if opts.denoise > 0:
+        passes = 2 if opts.denoise >= 25 else 1
+        sig_c = max(20.0, float(np.clip(opts.denoise, 10.0, 100.0)) * 0.9)
+        for _ in range(passes):
+            rgb = cv2.bilateralFilter(rgb, 7, sig_c, 7.0)
     # High-slope sharpening for razor-sharp logo edges
     if opts.sharpen > 0:
         s = float(np.clip(opts.sharpen, 0.0, 100.0)) / 100.0
@@ -307,8 +314,11 @@ def _enhance_illustration(rgba: np.ndarray, opts: EnhanceOptions) -> np.ndarray:
     out = rgba.copy()
     rgb = out[:, :, :3]
     # Smooth flat color regions while keeping inked lines intact
-    s_den = max(15.0, float(np.clip(opts.denoise, 0.0, 100.0)))
-    smooth = cv2.bilateralFilter(rgb, 7, s_den * 0.9, 12.0)
+    if opts.denoise > 0:
+        s_den = max(15.0, float(np.clip(opts.denoise, 0.0, 100.0)))
+        smooth = cv2.bilateralFilter(rgb, 7, s_den * 0.9, 12.0)
+    else:
+        smooth = rgb
 
     # Dark line-art contrast boost: detect dark strokes via morphological black-hat
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
@@ -327,12 +337,24 @@ def _enhance_illustration(rgba: np.ndarray, opts: EnhanceOptions) -> np.ndarray:
 def _enhance_document(rgba: np.ndarray, opts: EnhanceOptions) -> np.ndarray:
     out = rgba.copy()
     rgb = out[:, :, :3]
-    # 1. Background illumination normalization (divide by smooth local illumination)
+    # 1. Background illumination normalization via morphological closing (preserves dark graphics/headers)
     lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB)
     l_ch = lab[:, :, 0].astype(np.float32)
-    k = max(15, (min(rgb.shape[:2]) // 12) | 1)
-    k = min(k, 101)
-    bg_illum = cv2.GaussianBlur(l_ch, (k, k), 0)
+    lh, lw = l_ch.shape[:2]
+    scale = min(1.0, 512.0 / max(lh, lw, 1))
+    if scale < 1.0:
+        sw, sh = max(8, int(round(lw * scale))), max(8, int(round(lh * scale)))
+        l_small = cv2.resize(l_ch, (sw, sh), interpolation=cv2.INTER_AREA)
+    else:
+        l_small = l_ch
+    mk = max(7, (min(l_small.shape[:2]) // 20) | 1)
+    mk = min(mk, 41)
+    morph_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (mk, mk))
+    bg_small = cv2.morphologyEx(l_small, cv2.MORPH_CLOSE, morph_k)
+    gk = max(11, (min(l_small.shape[:2]) // 10) | 1)
+    gk = min(gk, 61)
+    bg_small = cv2.GaussianBlur(bg_small, (gk, gk), 0)
+    bg_illum = cv2.resize(bg_small, (lw, lh), interpolation=cv2.INTER_LINEAR) if scale < 1.0 else bg_small
     norm_l = np.clip((l_ch / np.maximum(bg_illum, 1.0)) * 235.0, 0.0, 255.0).astype(np.uint8)
     # Blend normalized luminance with original to avoid over-flattening photos inside docs
     lab[:, :, 0] = np.clip(np.round(l_ch * 0.25 + norm_l.astype(np.float32) * 0.75), 0, 255).astype(np.uint8)

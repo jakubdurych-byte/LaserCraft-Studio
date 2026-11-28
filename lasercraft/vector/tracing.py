@@ -71,17 +71,23 @@ class TraceParams:
 # ----------------------------------------------------------------------------
 def _ensure_rgba(img: np.ndarray) -> np.ndarray:
     arr = np.asarray(img)
+    if arr.ndim < 2 or arr.shape[0] == 0 or arr.shape[1] == 0:
+        raise ValueError(f"Expected non-empty 2D, RGB, or RGBA array, got shape {arr.shape}")
+    if arr.dtype != np.uint8:
+        arr = np.clip(arr, 0, 255).astype(np.uint8)
     if arr.ndim == 2:
         rgba = np.empty((arr.shape[0], arr.shape[1], 4), dtype=np.uint8)
         rgba[:, :, :3] = arr[:, :, None]
         rgba[:, :, 3] = 255
         return rgba
-    if arr.shape[2] == 3:
+    if arr.ndim == 3 and arr.shape[2] == 3:
         rgba = np.empty((arr.shape[0], arr.shape[1], 4), dtype=np.uint8)
         rgba[:, :, :3] = arr
         rgba[:, :, 3] = 255
         return rgba
-    return np.ascontiguousarray(arr[:, :, :4].astype(np.uint8))
+    if arr.ndim == 3 and arr.shape[2] == 4:
+        return np.ascontiguousarray(arr)
+    raise ValueError(f"Expected 2D, RGB, or RGBA array, got shape {arr.shape}")
 
 
 def _composite_on_white(rgba: np.ndarray) -> np.ndarray:
@@ -268,7 +274,7 @@ def _trace_mask_opencv(
         if hier[idx][3] != -1:
             continue  # skip holes here; they are attached to their parent
         area = cv2.contourArea(cnt)
-        if area < min_area:
+        if area < min_area and cv2.arcLength(cnt, True) < max(4.0, params.min_path_size * 2.0):
             continue
         sps: list[SubPath] = []
         outer_sp = _contour_to_subpath(cnt.reshape(-1, 2), True, eps, params.curve_fitting, params.smoothing)
@@ -299,7 +305,7 @@ def _trace_mask_opencv(
 
 
 def _trace_edges(rgba: np.ndarray, params: TraceParams) -> list[PathShape]:
-    """Trace Canny edges into open/closed stroked PathShapes."""
+    """Trace Canny edges into single-stroke open/closed PathShapes (no double-backed contours)."""
     rgb = _composite_on_white(rgba)
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     blur_k = 3 if params.smoothing < 0.8 else 5
@@ -307,31 +313,33 @@ def _trace_edges(rgba: np.ndarray, params: TraceParams) -> list[PathShape]:
     edges = cv2.Canny(blurred, int(params.edge_low), int(params.edge_high))
     if np.any(rgba[:, :, 3] < 250):
         edges[rgba[:, :, 3] < 128] = 0
+    if not np.any(edges):
+        return []
 
-    contours, _ = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)
+    try:
+        from skimage.morphology import skeletonize
+
+        skel = skeletonize(edges > 0)
+    except Exception:
+        skel = edges > 0
+
+    lines = _trace_skeleton_polylines(skel)
     eps = max(0.3, (1.1 - params.detail_level) * 1.5 + params.simplification * 0.4)
     min_len = max(3.0, params.min_path_size)
 
     shapes: list[PathShape] = []
-    for cnt in contours:
-        pts = cnt.reshape(-1, 2)
-        if len(pts) < 3:
+    for line in lines:
+        if len(line) < 2:
             continue
-        if cv2.arcLength(cnt, False) < min_len:
+        length = sum(
+            math.hypot(line[i + 1][0] - line[i][0], line[i + 1][1] - line[i][1])
+            for i in range(len(line) - 1)
+        )
+        if length < min_len:
             continue
-        # Detect if contour is actually a thin double-backed open stroke from Canny
-        # OpenCV findContours traces around 1-px edges twice; take half if it doubles back
-        if len(pts) >= 6:
-            mid = len(pts) // 2
-            d_fold = float(np.linalg.norm(pts[1] - pts[-1]))
-            if d_fold <= 2.0:
-                pts = pts[: mid + 1]
-                closed = False
-            else:
-                closed = float(np.linalg.norm(pts[0] - pts[-1])) <= 2.5
-        else:
-            closed = False
-        sp = _contour_to_subpath(pts, closed, eps, params.curve_fitting, params.smoothing)
+        closed = len(line) > 3 and math.hypot(line[0][0] - line[-1][0], line[0][1] - line[-1][1]) <= 1.5
+        arr = np.array(line[:-1] if closed else line, dtype=np.float32)
+        sp = _contour_to_subpath(arr, closed, eps, params.curve_fitting, params.smoothing)
         if sp is not None:
             shapes.append(
                 PathShape(
@@ -488,6 +496,11 @@ def _trace_color_layers(
     luma = 0.299 * centers_u8[:, 0] + 0.587 * centers_u8[:, 1] + 0.114 * centers_u8[:, 2]
     order = np.argsort(-luma)
 
+    # Check opaque border pixels so white foreground logos on transparent/dark backgrounds are kept
+    border_fg = np.concatenate([fg[0, :], fg[-1, :], fg[:, 0], fg[:, -1]])
+    border_lbls = np.concatenate([label_map[0, :], label_map[-1, :], label_map[:, 0], label_map[:, -1]])
+    opaque_border_lbls = border_lbls[border_fg]
+
     layers: list[VectorLayer] = []
     for idx_i, cid in enumerate(order):
         if token is not None:
@@ -495,9 +508,10 @@ def _trace_color_layers(
         if progress is not None:
             progress(0.15 + 0.75 * (idx_i / max(1, len(order))), f"Tracing color {idx_i + 1}/{len(order)}")
         c = centers_u8[cid]
-        # Skip pure white background cluster if it dominates borders
-        if c[0] > 248 and c[1] > 248 and c[2] > 248 and idx_i == 0:
-            continue
+        # Skip pure white background cluster only when it dominates the opaque border
+        if c[0] > 248 and c[1] > 248 and c[2] > 248 and idx_i == 0 and len(opaque_border_lbls) > 0:
+            if float(np.mean(opaque_border_lbls == cid)) > 0.5:
+                continue
         hex_col = f"#{int(c[0]):02X}{int(c[1]):02X}{int(c[2]):02X}"
         cmask = ((label_map == cid) & fg).astype(np.uint8) * 255
         if int(np.count_nonzero(cmask)) < max(4, params.noise_filter):
@@ -650,8 +664,8 @@ def trace_image(
             cleaned, cstats = cleanup_shapes(
                 lyr.shapes,
                 min_area=p.min_path_size,
-                simplify_tol=p.simplification * 0.5 if mode in ("silhouette", "logo", "color_separation") else p.simplification,
-                close_tol=1.5,
+                simplify_tol=0.0 if (p.curve_fitting and mode not in ("edges", "centerline")) else p.simplification * 0.5,
+                close_tol=0.0 if mode in ("edges", "centerline") else 1.5,
                 remove_dups=True,
             )
             lyr.shapes = cleaned

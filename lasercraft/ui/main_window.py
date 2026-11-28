@@ -136,9 +136,6 @@ class LaserCraftWindow(QMainWindow):
 
         self.toasts = animations.ToastManager(self)
 
-        # Global Command Palette shortcut (Ctrl+K)
-        self._sc_palette = QShortcut(QKeySequence("Ctrl+K"), self, activated=self.open_command_palette)
-
         self._apply_all_preferences(animate_theme=False)
         self._restore_layout()
         self.switch_workspace("home")
@@ -210,6 +207,7 @@ class LaserCraftWindow(QMainWindow):
         self.doc_tabs.currentChanged.connect(self._on_doc_tab_changed)
         self.doc_tabs.tabCloseRequested.connect(self.close_document)
         self.doc_tabs.tabBarClicked.connect(self._on_doc_tab_clicked)
+        self.doc_tabs.tabMoved.connect(self._on_doc_tab_moved)
         tlay.addWidget(self.doc_tabs)
 
         self.btn_new_tab = tool_button("plus", "New Document (Ctrl+N)", self.new_document_dialog, size=14)
@@ -364,6 +362,7 @@ class LaserCraftWindow(QMainWindow):
         self.canvas.cursorMoved.connect(self._on_cursor_moved)
         self.canvas.exportRequested.connect(self.export_dialog)
         self.canvas.quickActionRequested.connect(self._on_canvas_quick_action)
+        self.canvas.viewFlagsChanged.connect(self._sync_view_menu_actions)
         cclay.addWidget(self.canvas, 1)
         self.editor_splitter.addWidget(canvas_col)
 
@@ -373,7 +372,7 @@ class LaserCraftWindow(QMainWindow):
         self.cutout_panel = CutoutPanel(self.canvas, self.tasks)
         self.enhance_panel = EnhancePanel(self.tasks)
         self.trace_panel = TracePanel(self.canvas, self.tasks)
-        self.laser_panel = LaserPanel(self.canvas)
+        self.laser_panel = LaserPanel(self.canvas, tasks=self.tasks)
         self.layers_panel = LayersPanel()
         self.history_panel = HistoryPanel()
 
@@ -423,6 +422,8 @@ class LaserCraftWindow(QMainWindow):
         for cls in tool_classes:
             tool = cls(self.canvas)
             tool.statusMessage.connect(lambda m: self.status_msg.setText(m))
+            if isinstance(tool, EyedropperTool):
+                tool.colorSampled.connect(self._on_eyedropper_sampled)
             self._tools[tool.id] = tool
             self._tool_catalog[tool.id] = {
                 "name": tool.name,
@@ -510,18 +511,20 @@ class LaserCraftWindow(QMainWindow):
 
         # View
         m_view = mb.addMenu("&View")
-        self._act(m_view, "Zoom In", "Ctrl+=", "zoom_in", lambda: self.canvas.set_zoom(self.canvas.zoom * 1.25, animate=True))
-        self._act(m_view, "Zoom Out", "Ctrl+-", "zoom_out", lambda: self.canvas.set_zoom(self.canvas.zoom / 1.25, animate=True))
+        self._act(m_view, "Zoom In", "Ctrl+=", "zoom_in", lambda: self._zoom_step(1.25))
+        self._act(m_view, "Zoom Out", "Ctrl+-", "zoom_out", lambda: self._zoom_step(1.0 / 1.25))
         self._act(m_view, "Fit to Screen", "Ctrl+0", "fit", lambda: self.canvas.fit_to_screen(animate=True))
         self._act(m_view, "Actual Size (100%)", "Ctrl+1", "actual_size", lambda: self.canvas.set_zoom(1.0, animate=True))
         self._act(m_view, "Fit Selection", "Ctrl+2", "fit", self.canvas.fit_selection)
         m_view.addSeparator()
-        self._toggle_act(m_view, "Show Rulers", "Ctrl+R", self.canvas.show_rulers, lambda v: self._set_canvas_flag("show_rulers", v))
-        self._toggle_act(m_view, "Show Grid", "Ctrl+'", self.canvas.show_grid, lambda v: self._set_canvas_flag("show_grid", v))
-        self._toggle_act(m_view, "Show Guides", "Ctrl+;", self.canvas.show_guides, lambda v: self._set_canvas_flag("show_guides", v))
-        self._toggle_act(m_view, "Snap to Grid", None, self.canvas.snap_to_grid, lambda v: self._set_canvas_flag("snap_to_grid", v))
-        self._toggle_act(m_view, "Snap to Objects", None, self.canvas.snap_to_objects, lambda v: self._set_canvas_flag("snap_to_objects", v))
-        self._toggle_act(m_view, "Show Floating Canvas HUD", None, self.canvas.show_hud, self._toggle_floating_hud)
+        self._view_actions: dict[str, QAction] = {
+            "show_rulers": self._toggle_act(m_view, "Show Rulers", "Ctrl+R", self.canvas.show_rulers, lambda v: self._set_canvas_flag("show_rulers", v)),
+            "show_grid": self._toggle_act(m_view, "Show Grid", "Ctrl+'", self.canvas.show_grid, lambda v: self._set_canvas_flag("show_grid", v)),
+            "show_guides": self._toggle_act(m_view, "Show Guides", "Ctrl+;", self.canvas.show_guides, lambda v: self._set_canvas_flag("show_guides", v)),
+            "snap_to_grid": self._toggle_act(m_view, "Snap to Grid", None, self.canvas.snap_to_grid, lambda v: self._set_canvas_flag("snap_to_grid", v)),
+            "snap_to_objects": self._toggle_act(m_view, "Snap to Objects", None, self.canvas.snap_to_objects, lambda v: self._set_canvas_flag("snap_to_objects", v)),
+            "show_hud": self._toggle_act(m_view, "Show Floating Canvas HUD", None, self.canvas.show_hud, self._toggle_floating_hud),
+        }
 
         # Workspace & Themes
         m_ws = mb.addMenu("&Workspace")
@@ -533,7 +536,7 @@ class LaserCraftWindow(QMainWindow):
         self._act(m_presets, "Restore Default Layout", None, "reset", self.restore_default_layout)
 
         m_panels = m_ws.addMenu(icons.icon("panel_right"), "Inspector Panels")
-        self._act(m_panels, "Toggle Right Inspector", "Tab", "panel_right", self._toggle_inspector_visible)
+        self._act(m_panels, "Toggle Right Inspector", "Ctrl+\\", "panel_right", self._toggle_inspector_visible)
         m_panels.addSeparator()
         for pid, (label, ic_name) in StudioInspector.PANEL_META.items():
             self._act(m_panels, label, None, ic_name, lambda p=pid: self._focus_inspector_panel(p))
@@ -706,7 +709,7 @@ class LaserCraftWindow(QMainWindow):
             CommandItem("Customize Toolbar...", "Workspace", "toolbar", self.open_toolbar_editor, "", "tools rail"),
             CommandItem("Preferences...", "Settings", "settings", self.preferences_dialog, "Ctrl+,", "options config"),
             CommandItem("Fit Canvas to Screen", "View", "fit", lambda: self.canvas.fit_to_screen(animate=True), "Ctrl+0", "zoom reset"),
-            CommandItem("Toggle Right Inspector", "View", "panel_right", self._toggle_inspector_visible, "Tab", "panels hide show"),
+            CommandItem("Toggle Right Inspector", "View", "panel_right", self._toggle_inspector_visible, "Ctrl+\\", "panels hide show"),
             CommandItem("Resize Image...", "Image", "resize", self.resize_image_dialog, "", "scale dimensions"),
             CommandItem("Auto-Trim Transparent Borders", "Image", "crop", self.auto_trim_active, "", "trim transparent"),
         ]
@@ -861,6 +864,7 @@ class LaserCraftWindow(QMainWindow):
         self.workflow_rail.set_compact(bool(cfg.get("compact_rail", False)) or self._compact_mode)
         self.canvas.show_hud = bool(cfg.get("show_hud", True))
         self.canvas._sync_overlays()
+        self._sync_view_menu_actions()
         self.statusBar().setVisible(bool(cfg.get("show_status", True)))
         if not cfg.get("show_options", True):
             self.options_bar.setVisible(False)
@@ -1020,6 +1024,10 @@ class LaserCraftWindow(QMainWindow):
         self.canvas.snap_to_grid = p.snap_to_grid
         self.canvas.snap_to_objects = p.snap_to_objects
         self.canvas.show_hud = p.show_floating_hud
+        self._sync_view_menu_actions()
+
+        for ctrl in self.controllers:
+            ctrl.history.max_steps = max(2, int(p.undo_history_limit))
 
         resolved_ws, cfg = preferences.resolve_workspace_preset(p.workspace_preset)
         self.btn_layout.setText(cfg.get("short", cfg["name"]))
@@ -1034,14 +1042,15 @@ class LaserCraftWindow(QMainWindow):
         self._apply_theme_spec(eff, animate=animate_theme)
 
     def open_theme_studio(self) -> None:
+        p = self.prefs_mgr.prefs
+        base = self.theme_mgr.get(p.theme_key, system_dark=p.system_dark_theme, system_light=p.system_light_theme)
         dlg = ThemeStudioDialog(
-            theme.current(),
+            base,
             on_live_preview=lambda spec: self._apply_theme_spec(spec, animate=False),
             parent=self,
         )
         if dlg.exec():
             chosen = dlg.result_theme
-            p = self.prefs_mgr.prefs
             p.theme_key = chosen.key
             p.font_family = chosen.font_family
             p.font_size = chosen.font_size
@@ -1055,8 +1064,10 @@ class LaserCraftWindow(QMainWindow):
             p.animation_intensity = chosen.animation_intensity
             p.window_transparency = chosen.transparency
             self.prefs_mgr.save(emit=False)
-            self._apply_theme_spec(chosen, animate=True)
+            self._apply_theme_spec(self._effective_theme_spec(chosen), animate=True)
             self.toasts.show_toast("Theme Applied", f"'{chosen.name}' is now active.", "success")
+        else:
+            self._apply_all_preferences(animate_theme=False)
 
     def open_toolbar_editor(self) -> None:
         p = self.prefs_mgr.prefs
@@ -1092,6 +1103,36 @@ class LaserCraftWindow(QMainWindow):
         )
         dlg.exec()
 
+    def _zoom_step(self, factor: float) -> None:
+        base = self.canvas._target_zoom if getattr(self.canvas, "_zoom_anim_active", False) else self.canvas.zoom
+        self.canvas.set_zoom(base * factor, animate=True)
+
+    def _sync_view_menu_actions(self) -> None:
+        if not hasattr(self, "_view_actions"):
+            return
+        for attr, act in self._view_actions.items():
+            val = bool(getattr(self.canvas, attr, False))
+            act.blockSignals(True)
+            act.setChecked(val)
+            act.blockSignals(False)
+
+    def _on_eyedropper_sampled(self, hex_col: str) -> None:
+        qc = QColor(hex_col)
+        if not qc.isValid():
+            return
+        hex_norm = qc.name().lower()
+        brush = self._tools.get("brush")
+        if brush is not None and hasattr(brush, "color"):
+            brush.color = hex_norm
+        for tid, tool in self._tools.items():
+            if hasattr(tool, "fill_color") and getattr(tool, "fill_color") is not None:
+                tool.fill_color = hex_norm
+            elif hasattr(tool, "stroke_color") and getattr(tool, "stroke_color") is not None:
+                tool.stroke_color = hex_norm
+        self.lbl_swatch.setStyleSheet(
+            f"background: {hex_norm}; border-radius: 3px; border: 1px solid {theme.current().border_strong};"
+        )
+
     def _set_canvas_flag(self, attr: str, val: bool) -> None:
         setattr(self.canvas, attr, val)
         if hasattr(self.prefs_mgr.prefs, attr):
@@ -1099,12 +1140,14 @@ class LaserCraftWindow(QMainWindow):
             self.prefs_mgr.save(emit=False)
         self.canvas._sync_overlays()
         self.canvas.update()
+        self._sync_view_menu_actions()
 
     def _toggle_floating_hud(self, val: bool) -> None:
         self.canvas.show_hud = val
         self.prefs_mgr.prefs.show_floating_hud = val
         self.prefs_mgr.save(emit=False)
         self.canvas._sync_overlays()
+        self._sync_view_menu_actions()
 
     # ------------------------------------------------------------------
     # Multi-Document Management & Undo/Redo Sync
@@ -1115,9 +1158,15 @@ class LaserCraftWindow(QMainWindow):
             return self.controllers[self._active_idx]
         return None
 
+    @staticmethod
+    def _autosave_key(ctrl: DocumentController) -> str:
+        return f"{ctrl.doc.name}_{ctrl.doc.id}"
+
     def add_document(self, doc: Document, label: str = "Open") -> DocumentController:
-        ctrl = DocumentController(doc, label=label, parent=self)
+        max_steps = max(2, int(self.prefs_mgr.prefs.undo_history_limit))
+        ctrl = DocumentController(doc, label=label, max_history_steps=max_steps, parent=self)
         self.controllers.append(ctrl)
+        self.doc_tabs.blockSignals(True)
         idx = self.doc_tabs.addTab(ctrl.title)
         close_btn = QToolButton()
         close_btn.setObjectName("Flat")
@@ -1128,14 +1177,21 @@ class LaserCraftWindow(QMainWindow):
         close_btn.setToolTip("Close Tab (Ctrl+W)")
         close_btn.clicked.connect(lambda _=False, c=ctrl: self.close_document(self.controllers.index(c)) if c in self.controllers else None)
         self.doc_tabs.setTabButton(idx, QTabBar.ButtonPosition.RightSide, close_btn)
+        self.doc_tabs.setCurrentIndex(idx)
+        self.doc_tabs.blockSignals(False)
+
         ctrl.dirtyChanged.connect(lambda _d, c=ctrl: self._refresh_tab_title(c))
         ctrl.titleChanged.connect(lambda _t, c=ctrl: self._refresh_tab_title(c))
         ctrl.historyChanged.connect(self._sync_undo_redo)
-        self.doc_tabs.setCurrentIndex(idx)
+        ctrl.changed.connect(lambda c=ctrl: self._on_doc_changed(c))
         self._set_active_index(idx)
         if self._workspace_id == "home":
             self.switch_workspace("design")
         return ctrl
+
+    def _on_doc_changed(self, ctrl: DocumentController) -> None:
+        if ctrl is self.active_controller:
+            self.lbl_dims.setText(f"{ctrl.doc.width} × {ctrl.doc.height} px")
 
     def _refresh_tab_title(self, ctrl: DocumentController) -> None:
         if ctrl in self.controllers:
@@ -1144,6 +1200,13 @@ class LaserCraftWindow(QMainWindow):
 
     def _on_doc_tab_changed(self, idx: int) -> None:
         self._set_active_index(idx)
+
+    def _on_doc_tab_moved(self, from_idx: int, to_idx: int) -> None:
+        if not (0 <= from_idx < len(self.controllers) and 0 <= to_idx < len(self.controllers)):
+            return
+        ctrl = self.controllers.pop(from_idx)
+        self.controllers.insert(to_idx, ctrl)
+        self._active_idx = self.doc_tabs.currentIndex()
 
     def _on_doc_tab_clicked(self, idx: int) -> None:
         if idx >= 0 and self._workspace_id == "home":
@@ -1183,17 +1246,18 @@ class LaserCraftWindow(QMainWindow):
             self.laser_panel,
         ):
             panel.set_controller(ctrl)
-        if self._workspace_id == "convert":
-            self.convert_workspace.set_controller(ctrl)
+        self.convert_workspace.set_controller(ctrl)
         self._sync_undo_redo()
+        self.lbl_cursor.setText("X: —  Y: —")
+        self.lbl_swatch.setStyleSheet(f"border-radius: 3px; border: 1px solid {theme.current().border_strong};")
         if ctrl:
             self.lbl_dims.setText(f"{ctrl.doc.width} × {ctrl.doc.height} px")
         else:
             self.lbl_dims.setText("—")
 
-    def close_document(self, idx: int) -> None:
+    def close_document(self, idx: int) -> bool:
         if not (0 <= idx < len(self.controllers)):
-            return
+            return False
         ctrl = self.controllers[idx]
         if ctrl.dirty:
             res = QMessageBox.question(
@@ -1203,22 +1267,41 @@ class LaserCraftWindow(QMainWindow):
                 QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
             )
             if res == QMessageBox.StandardButton.Cancel:
-                return
+                return False
             if res == QMessageBox.StandardButton.Save:
+                self.doc_tabs.setCurrentIndex(idx)
                 self._set_active_index(idx)
-                self.save_current_project()
-        clear_autosave(ctrl.doc.name)
+                if not self.save_current_project():
+                    return False
+        clear_autosave(self._autosave_key(ctrl))
         self.controllers.pop(idx)
+        self.doc_tabs.blockSignals(True)
         self.doc_tabs.removeTab(idx)
-        self._set_active_index(self.doc_tabs.currentIndex())
+        next_idx = self.doc_tabs.currentIndex()
+        self.doc_tabs.blockSignals(False)
+        self._set_active_index(next_idx)
+        try:
+            ctrl.disconnect()
+        except Exception:
+            pass
+        ctrl.deleteLater()
+        return True
 
     # ------------------------------------------------------------------
     # Canvas Quick Contextual Bar Actions
     # ------------------------------------------------------------------
     def _on_canvas_quick_action(self, action: str) -> None:
         if action == "align_center":
-            self.properties_panel._align("hcenter")
-            self.properties_panel._align("vcenter")
+            ctrl = self.active_controller
+            shapes = self.properties_panel._editable_selected()
+            if ctrl and shapes:
+                from PyQt6.QtCore import QRectF
+                from lasercraft.vector.ops import align_shapes
+
+                ref = QRectF(0, 0, ctrl.doc.width, ctrl.doc.height) if len(shapes) == 1 else None
+                with ctrl.edit("Center on Canvas", structure=False):
+                    align_shapes(shapes, "hcenter", ref)
+                    align_shapes(shapes, "vcenter", ref)
         elif action == "flip_h":
             self.properties_panel._mirror(True)
         elif action == "rotate_cw":
@@ -1233,7 +1316,7 @@ class LaserCraftWindow(QMainWindow):
                 want = set(self.canvas.selected_shape_ids)
                 with ctrl.edit("Delete Selected Shapes"):
                     for lyr in ctrl.doc.all_layers():
-                        if isinstance(lyr, VectorLayer) and not lyr.locked:
+                        if isinstance(lyr, VectorLayer) and not ctrl.doc.is_effectively_locked(lyr):
                             lyr.shapes = [s for s in lyr.shapes if s.id not in want]
                 self.canvas.set_selected_shapes([])
         elif action == "sel_invert":
@@ -1355,35 +1438,40 @@ class LaserCraftWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.critical(self, "Import Failed", str(exc))
 
-    def save_current_project(self) -> None:
+    def save_current_project(self) -> bool:
         ctrl = self.active_controller
         if not ctrl:
-            return
+            return False
         if not ctrl.doc.project_path:
-            self.save_project_as()
-            return
+            return self.save_project_as()
         try:
             save_project(ctrl.doc, ctrl.doc.project_path)
             ctrl.mark_saved()
-            clear_autosave(ctrl.doc.name)
+            clear_autosave(self._autosave_key(ctrl))
             self.prefs_mgr.add_recent_file(ctrl.doc.project_path)
             self.status_msg.setText(f"Saved project: {ctrl.doc.project_path}")
             self.toasts.show_toast("Project Saved", os.path.basename(ctrl.doc.project_path), "success")
+            return True
         except Exception as exc:
             QMessageBox.critical(self, "Save Failed", str(exc))
+            return False
 
-    def save_project_as(self) -> None:
+    def save_project_as(self) -> bool:
         ctrl = self.active_controller
         if not ctrl:
-            return
+            return False
         default = os.path.expanduser(f"~/{ctrl.doc.name}{PROJECT_EXTENSION}")
         path, _ = QFileDialog.getSaveFileName(self, "Save LaserCraft Project", default, f"LaserCraft Project (*{PROJECT_EXTENSION})")
         if not path:
-            return
+            return False
         if not path.lower().endswith(PROJECT_EXTENSION):
             path += PROJECT_EXTENSION
+        old_path = ctrl.doc.project_path
         ctrl.doc.project_path = path
-        self.save_current_project()
+        if not self.save_current_project():
+            ctrl.doc.project_path = old_path
+            return False
+        return True
 
     def export_dialog(self) -> None:
         ctrl = self.active_controller
@@ -1391,12 +1479,12 @@ class LaserCraftWindow(QMainWindow):
             self.toasts.show_toast("No Document Open", "Open or create a canvas before exporting.", "warning")
             return
         comp = ctrl.doc.composite()
-        vlayers = [l for l in ctrl.doc.all_layers() if isinstance(l, VectorLayer) and l.visible]
+        vlayers = ctrl.doc.visible_vector_layers(unlocked_only=False)
         svg_str = None
         if vlayers:
             from lasercraft.vector.svg_io import export_svg
 
-            svg_str = export_svg(ctrl.doc.width, ctrl.doc.height, vlayers)
+            svg_str = export_svg(ctrl.doc.width, ctrl.doc.height, vlayers, dpi=ctrl.doc.dpi)
         default_dir = os.path.dirname(ctrl.doc.source_path) if ctrl.doc.source_path else os.path.expanduser("~")
         dlg = ExportDialog(comp, ctrl.doc.name, default_dir, metadata=ctrl.doc.metadata, svg_content=svg_str, parent=self)
         if dlg.exec() and dlg.exported_path:
@@ -1446,7 +1534,7 @@ class LaserCraftWindow(QMainWindow):
         if not ctrl:
             return
         lyr = ctrl.doc.active_raster()
-        if not lyr:
+        if not lyr or ctrl.doc.is_effectively_locked(lyr):
             return
         dlg = RotateStraightenDialog(self)
         if dlg.exec():
@@ -1456,47 +1544,54 @@ class LaserCraftWindow(QMainWindow):
             res = straighten(lyr.rendered(), ang) if dlg.chk_crop.isChecked() else rotate_angle(lyr.rendered(), ang)
             with ctrl.edit(f"Rotate {ang:.1f}°"):
                 lyr.image = res
+                lyr.mask = None
                 lyr.adjustments.clear()
                 if len(ctrl.doc.layers) == 1:
                     ctrl.doc.height, ctrl.doc.width = res.shape[:2]
+                    ctrl.doc.selection = None
 
     def _transform_raster(self, op: str) -> None:
         ctrl = self.active_controller
         if not ctrl:
             return
         lyr = ctrl.doc.active_raster()
-        if not lyr:
+        if not lyr or ctrl.doc.is_effectively_locked(lyr):
             return
         from lasercraft.raster.transforms import flip, rotate_90
 
         src = lyr.rendered()
-        res = {
+        op_fn = {
             "rot_cw": lambda a: rotate_90(a, 3),
             "rot_ccw": lambda a: rotate_90(a, 1),
             "flip_h": lambda a: flip(a, True),
             "flip_v": lambda a: flip(a, False),
-        }[op](src)
+        }[op]
+        res = op_fn(src)
         with ctrl.edit(f"Transform ({op})"):
             lyr.image = res
+            lyr.mask = None
             lyr.adjustments.clear()
             if len(ctrl.doc.layers) == 1:
                 ctrl.doc.height, ctrl.doc.width = res.shape[:2]
+                ctrl.doc.selection = None
 
     def auto_trim_active(self) -> None:
         ctrl = self.active_controller
         if not ctrl:
             return
         lyr = ctrl.doc.active_raster()
-        if not lyr:
+        if not lyr or ctrl.doc.is_effectively_locked(lyr):
             return
         from lasercraft.raster.transforms import auto_trim_transparent
 
         res = auto_trim_transparent(lyr.rendered(), padding=6)
         with ctrl.edit("Auto-Trim Transparent"):
             lyr.image = res
+            lyr.mask = None
             lyr.adjustments.clear()
             if len(ctrl.doc.layers) == 1:
                 ctrl.doc.height, ctrl.doc.width = res.shape[:2]
+                ctrl.doc.selection = None
                 lyr.x = lyr.y = 0
         self.canvas.fit_to_screen(animate=True)
 
@@ -1560,7 +1655,7 @@ class LaserCraftWindow(QMainWindow):
         for ctrl in self.controllers:
             if ctrl.dirty:
                 try:
-                    write_autosave(ctrl.doc, ctrl.doc.name)
+                    write_autosave(ctrl.doc, self._autosave_key(ctrl))
                 except Exception:
                     pass
 
@@ -1579,7 +1674,8 @@ class LaserCraftWindow(QMainWindow):
                 try:
                     doc = load_project(p)
                     doc.project_path = None
-                    self.add_document(doc, label="Recovered")
+                    ctrl = self.add_document(doc, label="Recovered")
+                    ctrl.mark_dirty()
                 except Exception:
                     pass
         for p in files:
@@ -1656,11 +1752,38 @@ class LaserCraftWindow(QMainWindow):
         self.editor_splitter.setSizes([max(500, self.width() - iw), iw])
 
     def closeEvent(self, event) -> None:
+        if hasattr(self, "_autosave_timer"):
+            self._autosave_timer.stop()
+
+        for ctrl in list(self.controllers):
+            if ctrl.dirty:
+                res = QMessageBox.question(
+                    self,
+                    "Unsaved Changes",
+                    f"Save changes to '{ctrl.title}' before quitting?",
+                    QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+                )
+                if res == QMessageBox.StandardButton.Cancel:
+                    event.ignore()
+                    if hasattr(self, "_autosave_timer"):
+                        self._autosave_timer.start()
+                    return
+                if res == QMessageBox.StandardButton.Save:
+                    idx = self.controllers.index(ctrl)
+                    self.doc_tabs.setCurrentIndex(idx)
+                    self._set_active_index(idx)
+                    if not self.save_current_project():
+                        event.ignore()
+                        if hasattr(self, "_autosave_timer"):
+                            self._autosave_timer.start()
+                        return
+
         self.settings.setValue("ui/v2_geometry", self.saveGeometry())
         sizes = self.editor_splitter.sizes()
         if len(sizes) == 2 and sizes[1] >= 240:
             self.prefs_mgr.prefs.inspector_width = sizes[1]
             self.prefs_mgr.save(emit=False)
         for ctrl in self.controllers:
-            clear_autosave(ctrl.doc.name)
+            clear_autosave(self._autosave_key(ctrl))
+        self.tasks.shutdown()
         super().closeEvent(event)

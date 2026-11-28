@@ -1,4 +1,4 @@
-# LaserCraft Studio 2.2.1
+# LaserCraft Studio 2.2.2
 
 A modern, highly customizable, offline-first desktop graphics, image processing, vector design, and laser preparation studio built with Python & PyQt6.
 

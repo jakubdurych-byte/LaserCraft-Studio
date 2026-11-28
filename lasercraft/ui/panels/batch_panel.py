@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import os
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QDragEnterEvent, QDropEvent
 from PyQt6.QtWidgets import (
+    QAbstractItemView,
     QCheckBox,
     QFileDialog,
     QHBoxLayout,
@@ -76,6 +77,8 @@ def _human_step_label(index: int, step: BatchStep) -> str:
 class BatchWorkspace(QWidget):
     """Full-screen studio workspace for batch image conversion & multi-step pipelines."""
 
+    _itemUpdated = pyqtSignal(int, object)
+
     def __init__(self, tasks: TaskManager, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setAcceptDrops(True)
@@ -83,6 +86,7 @@ class BatchWorkspace(QWidget):
         self._files: list[str] = []
         self._steps: list[BatchStep] = []
         self._handle: TaskHandle | None = None
+        self._itemUpdated.connect(self._apply_item_row)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -105,17 +109,22 @@ class BatchWorkspace(QWidget):
 
         top.addWidget(vdivider(18))
 
-        top.addWidget(button("Add Files", "file", self._add_files))
-        top.addWidget(button("Add Folder", "folder", self._add_folder))
-        top.addWidget(button("Clear", "trash", self._clear_files, tertiary=True))
+        self.btn_add_files = button("Add Files", "file", self._add_files)
+        self.btn_add_folder = button("Add Folder", "folder", self._add_folder)
+        self.btn_clear = button("Clear", "trash", self._clear_files, tertiary=True)
+        top.addWidget(self.btn_add_files)
+        top.addWidget(self.btn_add_folder)
+        top.addWidget(self.btn_clear)
         top.addStretch(1)
 
         top.addWidget(hint("Preset:"))
         self.cmb_preset = combo([(p.name, i) for i, p in enumerate(BUILTIN_PRESETS)], 0, self._load_builtin_preset)
         self.cmb_preset.setMinimumWidth(220)
         top.addWidget(self.cmb_preset)
-        top.addWidget(button("Save", "save", self._save_preset, tertiary=True))
-        top.addWidget(button("Load", "open", self._load_preset_file, tertiary=True))
+        self.btn_save_preset = button("Save", "save", self._save_preset, tertiary=True)
+        self.btn_load_preset = button("Load", "open", self._load_preset_file, tertiary=True)
+        top.addWidget(self.btn_save_preset)
+        top.addWidget(self.btn_load_preset)
         root.addWidget(hdr)
 
         # Main Splitter: Queue Table | Pipeline & Export Settings
@@ -132,6 +141,7 @@ class BatchWorkspace(QWidget):
         self.table.verticalHeader().setVisible(False)
         self.table.setShowGrid(False)
         self.table.setAlternatingRowColors(True)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.table.setColumnWidth(2, 110)
@@ -157,10 +167,12 @@ class BatchWorkspace(QWidget):
             ("Vectorize to SVG", "trace_svg"),
         ], "remove_bg")
         self.cmb_add_step.setMinimumWidth(172)
+        self.btn_add_step = button("Add", "plus", self._add_step)
+        self.btn_rm_step = button("Remove", "trash", self._remove_step, tertiary=True)
         s_steps.addLayout(hbox(
             self.cmb_add_step,
-            button("Add", "plus", self._add_step),
-            button("Remove", "trash", self._remove_step, tertiary=True),
+            self.btn_add_step,
+            self.btn_rm_step,
             spacing=5,
         ))
 
@@ -227,11 +239,26 @@ class BatchWorkspace(QWidget):
 
         self._load_builtin_preset(0)
 
+    def _set_running_ui(self, running: bool) -> None:
+        self.btn_run.setEnabled(not running)
+        self.btn_cancel.setEnabled(running)
+        for w in (
+            self.btn_add_files, self.btn_add_folder, self.btn_clear,
+            self.cmb_preset, self.btn_save_preset, self.btn_load_preset,
+            self.btn_add_step, self.btn_rm_step,
+        ):
+            w.setEnabled(not running)
+
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
-        if event.mimeData().hasUrls():
+        if self._handle is None and event.mimeData().hasUrls():
             event.acceptProposedAction()
+        else:
+            event.ignore()
 
     def dropEvent(self, event: QDropEvent) -> None:
+        if self._handle is not None:
+            event.ignore()
+            return
         paths = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
         self._enqueue_paths(paths)
         event.acceptProposedAction()
@@ -326,11 +353,18 @@ class BatchWorkspace(QWidget):
         if idx >= 0:
             self.cmb_fmt.setCurrentIndex(idx)
         self.sl_qual.setValue(preset.export.quality)
+        self.chk_meta.setChecked(preset.export.keep_metadata)
+        pidx = self.cmb_profile.findData(preset.export.color_profile)
+        if pidx >= 0:
+            self.cmb_profile.setCurrentIndex(pidx)
         self.chk_resize.setChecked(preset.export.resize_enabled)
         if preset.export.width:
             self.sp_rw.setValue(preset.export.width)
         if preset.export.height:
             self.sp_rh.setValue(preset.export.height)
+        self.chk_aspect.setChecked(preset.export.keep_aspect)
+        if preset.export.naming_template:
+            self.ed_template.setText(preset.export.naming_template)
 
     def _load_builtin_preset(self, idx: int) -> None:
         if 0 <= idx < len(BUILTIN_PRESETS):
@@ -345,14 +379,29 @@ class BatchWorkspace(QWidget):
                 steps=self._steps,
                 export=self._build_export_options(),
             )
-            save_preset(p, path)
-            self.lbl_status.setText(f"Saved preset: {os.path.basename(path)}")
+            try:
+                save_preset(p, path)
+                self.lbl_status.setText(f"Saved preset: {os.path.basename(path)}")
+            except Exception as exc:
+                QMessageBox.warning(self, "Save Preset Failed", str(exc))
 
     def _load_preset_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Load Batch Preset", "", "JSON (*.json)")
         if path:
-            self._apply_preset(load_preset(path))
-            self.lbl_status.setText(f"Loaded preset: {os.path.basename(path)}")
+            try:
+                self._apply_preset(load_preset(path))
+                self.lbl_status.setText(f"Loaded preset: {os.path.basename(path)}")
+            except Exception as exc:
+                QMessageBox.warning(self, "Load Preset Failed", str(exc))
+
+    def _apply_item_row(self, idx: int, res: BatchItemResult) -> None:
+        if idx < self.table.rowCount():
+            if res.ok:
+                self.table.setItem(idx, 2, QTableWidgetItem(f"Done ({res.elapsed_sec:.1f}s)"))
+                self.table.setItem(idx, 3, QTableWidgetItem(f"{os.path.basename(res.output_path)} ({res.output_bytes // 1024} KB)"))
+            else:
+                self.table.setItem(idx, 2, QTableWidgetItem("Failed"))
+                self.table.setItem(idx, 3, QTableWidgetItem(res.error[:80]))
 
     def _run(self) -> None:
         if not self._files:
@@ -360,16 +409,17 @@ class BatchWorkspace(QWidget):
             return
         outdir = self.ed_outdir.text().strip()
         if not outdir:
+            QMessageBox.warning(self, "Missing Output Folder", "Please select an output folder before running the batch.")
             return
         opts = self._build_export_options()
         steps = list(self._steps)
         files = list(self._files)
 
-        self.btn_run.setEnabled(False)
-        self.btn_cancel.setEnabled(True)
+        self._set_running_ui(True)
         self.progress.setValue(0)
         for r in range(self.table.rowCount()):
             self.table.setItem(r, 2, QTableWidgetItem("Pending"))
+            self.table.setItem(r, 3, QTableWidgetItem("—"))
 
         def _on_progress(frac: float, text: str) -> None:
             self.progress.setValue(int(round(frac * 100)))
@@ -377,32 +427,35 @@ class BatchWorkspace(QWidget):
 
         def _on_done(results: list[BatchItemResult]) -> None:
             self._handle = None
-            self.btn_run.setEnabled(True)
-            self.btn_cancel.setEnabled(False)
+            self._set_running_ui(False)
             self.progress.setValue(100)
             ok_cnt = 0
             for idx, res in enumerate(results):
-                if idx < self.table.rowCount():
-                    if res.ok:
-                        ok_cnt += 1
-                        self.table.setItem(idx, 2, QTableWidgetItem(f"Done ({res.elapsed_sec:.1f}s)"))
-                        self.table.setItem(idx, 3, QTableWidgetItem(f"{os.path.basename(res.output_path)} ({res.output_bytes // 1024} KB)"))
-                    else:
-                        self.table.setItem(idx, 2, QTableWidgetItem("Failed"))
-                        self.table.setItem(idx, 3, QTableWidgetItem(res.error[:80]))
+                self._apply_item_row(idx, res)
+                if res.ok:
+                    ok_cnt += 1
             self.lbl_status.setText(f"Batch complete: {ok_cnt}/{len(results)} succeeded → {outdir}")
 
         def _on_cancelled() -> None:
             self._handle = None
-            self.btn_run.setEnabled(True)
-            self.btn_cancel.setEnabled(False)
+            self._set_running_ui(False)
+            for r in range(self.table.rowCount()):
+                item = self.table.item(r, 2)
+                if item and item.text() == "Pending":
+                    self.table.setItem(r, 2, QTableWidgetItem("Cancelled"))
             self.lbl_status.setText("Batch cancelled.")
 
         def _on_error(msg: str) -> None:
             self._handle = None
-            self.btn_run.setEnabled(True)
-            self.btn_cancel.setEnabled(False)
+            self._set_running_ui(False)
             QMessageBox.critical(self, "Batch Error", msg)
+
+        item_idx = [0]
+
+        def _on_item(res: BatchItemResult) -> None:
+            idx = item_idx[0]
+            item_idx[0] += 1
+            self._itemUpdated.emit(idx, res)
 
         self._handle = self.tasks.run(
             run_batch,
@@ -410,6 +463,7 @@ class BatchWorkspace(QWidget):
             outdir,
             steps,
             opts,
+            on_item=_on_item,
             label="Batch Processing",
             on_progress=_on_progress,
             on_done=_on_done,

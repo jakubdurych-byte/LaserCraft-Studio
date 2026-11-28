@@ -37,13 +37,20 @@ class DocumentController(QObject):
     dirtyChanged = pyqtSignal(bool)
     titleChanged = pyqtSignal(str)
 
-    def __init__(self, doc: Document, label: str = "Open", parent: QObject | None = None) -> None:
+    def __init__(
+        self,
+        doc: Document,
+        label: str = "Open",
+        parent: QObject | None = None,
+        max_history_steps: int = 80,
+    ) -> None:
         super().__init__(parent)
         self.doc = doc
-        self.history = History()
+        self.history = History(max_steps=max_history_steps)
         self.history.reset(doc, label)
         self._edit_depth = 0
-        self._saved_index = 0
+        self._edit_structure = False
+        self._saved_entry_id: int | None = self.history.current_entry_id
         self._dirty = False
         self.revision = 0  # increments on every committed change (used by caches)
 
@@ -59,9 +66,18 @@ class DocumentController(QObject):
         return self._dirty
 
     def mark_saved(self) -> None:
-        self._saved_index = self.history.index
+        self._saved_entry_id = self.history.current_entry_id
         self._set_dirty(False)
         self.titleChanged.emit(self.title)
+
+    def mark_dirty(self) -> None:
+        """Explicitly mark document dirty (e.g. crash-recovered unsaved project)."""
+        self._saved_entry_id = None
+        self._set_dirty(True)
+
+    def _sync_dirty(self) -> None:
+        cur_id = self.history.current_entry_id
+        self._set_dirty(self._saved_entry_id is None or cur_id != self._saved_entry_id)
 
     def _set_dirty(self, value: bool) -> None:
         if value != self._dirty:
@@ -72,24 +88,34 @@ class DocumentController(QObject):
     @contextmanager
     def edit(self, label: str, structure: bool = True) -> Iterator[Document]:
         """Context manager for an undoable modification of the document."""
+        if self._edit_depth == 0:
+            self._edit_structure = structure
+        else:
+            self._edit_structure = self._edit_structure or structure
         self._edit_depth += 1
+        failed = False
         try:
             yield self.doc
-        except Exception:
-            self._edit_depth -= 1
-            if self._edit_depth == 0:
-                self.history.revert_current(self.doc)
-                self._emit_all(structure)
+        except BaseException:
+            failed = True
             raise
-        self._edit_depth -= 1
-        if self._edit_depth == 0:
-            self.commit(label, structure)
+        finally:
+            self._edit_depth = max(0, self._edit_depth - 1)
+            if self._edit_depth == 0:
+                eff_structure = self._edit_structure
+                self._edit_structure = False
+                if failed:
+                    self.history.revert_current(self.doc)
+                    self.revision += 1
+                    self._emit_all(eff_structure)
+                else:
+                    self.commit(label, eff_structure)
 
     def commit(self, label: str, structure: bool = True) -> None:
         """Record the current document state as an undo step and notify listeners."""
         self.history.push(self.doc, label)
         self.revision += 1
-        self._set_dirty(self.history.index != self._saved_index)
+        self._sync_dirty()
         self._emit_all(structure)
 
     def _emit_all(self, structure: bool = True) -> None:
@@ -119,7 +145,7 @@ class DocumentController(QObject):
 
     def _after_history_move(self) -> None:
         self.revision += 1
-        self._set_dirty(self.history.index != self._saved_index)
+        self._sync_dirty()
         self._emit_all(True)
 
     # ------------------------------------------------------------------
@@ -128,7 +154,6 @@ class DocumentController(QObject):
         if layer_id != self.doc.active_id and (layer_id is None or self.doc.get(layer_id)):
             self.doc.active_id = layer_id
             self.activeLayerChanged.emit(self.doc.active_layer)
-            self.layersChanged.emit()
 
     def notify_preview(self) -> None:
         self.previewChanged.emit()

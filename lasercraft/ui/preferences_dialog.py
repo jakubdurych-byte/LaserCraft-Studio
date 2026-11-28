@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from PyQt6.QtCore import QSize
+from PyQt6.QtCore import QSize, QTimer
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QDialog,
@@ -65,6 +65,12 @@ class StudioPreferencesDialog(QDialog):
         self._on_save_custom_workspace = on_save_custom_workspace
         self._on_restore_default_layout = on_restore_default_layout
         self._syncing = False
+        self._pending_apply = False
+
+        self._apply_timer = QTimer(self)
+        self._apply_timer.setSingleShot(True)
+        self._apply_timer.setInterval(40)
+        self._apply_timer.timeout.connect(self._flush_debounced_pref)
 
         self._build_ui()
         self._load_values()
@@ -172,7 +178,7 @@ class StudioPreferencesDialog(QDialog):
             lay.addWidget(w)
 
         self.sl_trans = SliderRow("Window Transparency", 0, 25, 0, suffix="%", show_reset=True)
-        self.sl_trans.valueChanged.connect(lambda v: self._set_pref("window_transparency", int(v)))
+        self.sl_trans.valueChanged.connect(lambda v: self._set_pref_debounced("window_transparency", int(v)))
         lay.addWidget(self.sl_trans)
         lay.addStretch(1)
         return page
@@ -205,7 +211,7 @@ class StudioPreferencesDialog(QDialog):
         lay.addLayout(hbox(QLabel("UI Font Family:"), self.font_combo, button("System UI", "reset", lambda: self._set_pref("font_family", ""), tertiary=True)))
 
         self.sl_font = SliderRow("Base Font Size", 9, 17, 12, suffix=" px", show_reset=True)
-        self.sl_font.valueChanged.connect(lambda v: self._set_pref("font_size", int(v)))
+        self.sl_font.valueChanged.connect(lambda v: self._set_pref_debounced("font_size", int(v)))
         lay.addWidget(self.sl_font)
 
         self.cmb_weight = combo(
@@ -243,7 +249,7 @@ class StudioPreferencesDialog(QDialog):
             lay.addWidget(w)
 
         self.sl_speed = SliderRow("Animation Speed", 0.4, 2.5, 1.0, decimals=1, suffix="×", show_reset=True)
-        self.sl_speed.valueChanged.connect(lambda v: self._set_pref("animation_speed", float(v)))
+        self.sl_speed.valueChanged.connect(lambda v: self._set_pref_debounced("animation_speed", float(v)))
         lay.addWidget(self.sl_speed)
 
         lay.addWidget(section_title("Motion Style"))
@@ -296,9 +302,9 @@ class StudioPreferencesDialog(QDialog):
         lay.addWidget(self.seg_tb_mode)
 
         self.sl_tb_icon = SliderRow("Toolbar Icon Size", 14, 28, 18, suffix=" px", show_reset=True)
-        self.sl_tb_icon.valueChanged.connect(lambda v: self._set_pref("toolbar_icon_size", int(v)))
+        self.sl_tb_icon.valueChanged.connect(lambda v: self._set_pref_debounced("toolbar_icon_size", int(v)))
         self.sl_tb_btn = SliderRow("Toolbar Button Size", 26, 48, 34, suffix=" px", show_reset=True)
-        self.sl_tb_btn.valueChanged.connect(lambda v: self._set_pref("toolbar_button_size", int(v)))
+        self.sl_tb_btn.valueChanged.connect(lambda v: self._set_pref_debounced("toolbar_button_size", int(v)))
         lay.addWidget(self.sl_tb_icon)
         lay.addWidget(self.sl_tb_btn)
 
@@ -359,7 +365,7 @@ class StudioPreferencesDialog(QDialog):
         lay.addWidget(w1)
 
         self.sl_scale = SliderRow("UI Text Scale", 85, 135, 100, suffix="%", show_reset=True)
-        self.sl_scale.valueChanged.connect(lambda v: self._set_pref("ui_scale_percent", int(v)))
+        self.sl_scale.valueChanged.connect(lambda v: self._set_pref_debounced("ui_scale_percent", int(v)))
         lay.addWidget(self.sl_scale)
 
         self.cmb_cb = combo([("Standard Theme Palette", "none"), ("High Contrast Okabe-Ito (Colorblind-Safe)", "okabe_ito")], "none", self._on_cb_changed)
@@ -429,12 +435,25 @@ class StudioPreferencesDialog(QDialog):
 
     def _reload_theme_combos(self) -> None:
         self._syncing = True
+        p = preferences.current()
+        all_specs = theme.manager().all_themes()
+
         self.cmb_theme.clear()
         for label, key in self._theme_choices():
             self.cmb_theme.addItem(label, key)
-        idx = self.cmb_theme.findData(preferences.current().theme_key)
-        if idx >= 0:
-            self.cmb_theme.setCurrentIndex(idx)
+        self._set_combo(self.cmb_theme, p.theme_key)
+
+        self.cmb_sys_dark.clear()
+        for t in all_specs:
+            if t.dark:
+                self.cmb_sys_dark.addItem(t.name, t.key)
+        self._set_combo(self.cmb_sys_dark, p.system_dark_theme)
+
+        self.cmb_sys_light.clear()
+        for t in all_specs:
+            if not t.dark:
+                self.cmb_sys_light.addItem(t.name, t.key)
+        self._set_combo(self.cmb_sys_light, p.system_light_theme)
         self._syncing = False
 
     def _load_values(self) -> None:
@@ -508,15 +527,48 @@ class StudioPreferencesDialog(QDialog):
         if idx >= 0:
             cmb.setCurrentIndex(idx)
 
+    def _refresh_self_theme(self) -> None:
+        self.setPalette(theme.build_qpalette(theme.current()))
+        self.setStyleSheet(theme.build_stylesheet(theme.current(), high_contrast_focus=preferences.current().high_contrast_focus))
+
     def _set_pref(self, key: str, value) -> None:
         if self._syncing:
             return
+        self._apply_timer.stop()
+        self._pending_apply = False
         setattr(preferences.current(), key, value)
         preferences.manager().save(emit=True)
         if self._on_apply:
             self._on_apply()
-        self.setPalette(theme.build_qpalette(theme.current()))
-        self.setStyleSheet(theme.build_stylesheet(theme.current(), high_contrast_focus=preferences.current().high_contrast_focus))
+        self._refresh_self_theme()
+
+    def _set_pref_debounced(self, key: str, value) -> None:
+        if self._syncing:
+            return
+        setattr(preferences.current(), key, value)
+        self._pending_apply = True
+        self._apply_timer.start()
+
+    def _flush_debounced_pref(self) -> None:
+        if not self._pending_apply:
+            return
+        self._pending_apply = False
+        preferences.manager().save(emit=True)
+        if self._on_apply:
+            self._on_apply()
+        self._refresh_self_theme()
+
+    def accept(self) -> None:
+        if self._apply_timer.isActive():
+            self._apply_timer.stop()
+        self._flush_debounced_pref()
+        super().accept()
+
+    def reject(self) -> None:
+        if self._apply_timer.isActive():
+            self._apply_timer.stop()
+        self._flush_debounced_pref()
+        super().reject()
 
     def _open_theme_studio(self) -> None:
         if self._on_open_theme_studio:
@@ -596,10 +648,15 @@ class StudioPreferencesDialog(QDialog):
     def _on_cb_changed(self, val: str) -> None:
         if self._syncing:
             return
-        self._set_pref("colorblind_palette", val)
+        p = preferences.current()
+        p.colorblind_palette = val
         if val == "okabe_ito":
-            self._set_pref("theme_key", "high_contrast")
-            self._load_values()
+            p.theme_key = "high_contrast"
+        preferences.manager().save(emit=True)
+        if self._on_apply:
+            self._on_apply()
+        self._refresh_self_theme()
+        self._load_values()
 
     def _clear_recent(self) -> None:
         preferences.current().recent_files.clear()
@@ -615,7 +672,11 @@ class StudioPreferencesDialog(QDialog):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if res == QMessageBox.StandardButton.Yes:
+            self._apply_timer.stop()
+            self._pending_apply = False
             preferences.manager().reset_defaults()
+            self._reload_theme_combos()
             self._load_values()
             if self._on_apply:
                 self._on_apply()
+            self._refresh_self_theme()

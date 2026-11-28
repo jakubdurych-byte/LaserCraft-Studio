@@ -28,7 +28,7 @@ def user_config_dir() -> str:
     """Cross-platform user configuration directory for preferences, themes & layouts."""
     override = os.environ.get("LASERCRAFT_CONFIG_DIR")
     if override:
-        base = override
+        base = os.path.expanduser(override)
     elif sys.platform == "win32":
         appdata = os.environ.get("APPDATA") or os.path.expanduser("~")
         base = os.path.join(appdata, "LaserCraftStudio")

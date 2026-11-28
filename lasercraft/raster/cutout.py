@@ -76,6 +76,8 @@ class BackgroundOptions:
 # ----------------------------------------------------------------------------
 def _ensure_rgba(img: np.ndarray) -> np.ndarray:
     arr = np.asarray(img)
+    if arr.ndim < 2 or arr.shape[0] == 0 or arr.shape[1] == 0:
+        raise ValueError(f"Expected non-empty 2D, RGB, or RGBA array, got shape {arr.shape}")
     if arr.dtype != np.uint8:
         arr = np.clip(arr, 0, 255).astype(np.uint8)
     if arr.ndim == 2:
@@ -140,14 +142,14 @@ def _run_rmbg14(rgb: np.ndarray) -> np.ndarray | None:
     inp_size = 1024
     resized = cv2.resize(rgb, (inp_size, inp_size), interpolation=cv2.INTER_LINEAR)
     tensor = (resized.astype(np.float32) / 255.0 - 0.5)  # mean=0.5, std=1.0
-    tensor = np.transpose(tensor, (2, 0, 1))[None, :, :, :]  # (1, 3, 1024, 1024)
+    tensor = np.ascontiguousarray(np.transpose(tensor, (2, 0, 1))[None, :, :, :], dtype=np.float32)  # (1, 3, 1024, 1024)
 
     input_name = sess.get_inputs()[0].name
     outputs = sess.run(None, {input_name: tensor})
     matte = np.squeeze(outputs[0]).astype(np.float32)
 
     m_min, m_max = float(matte.min()), float(matte.max())
-    if m_max - m_min > 1e-6:
+    if m_max - m_min > 0.05:
         matte = (matte - m_min) / (m_max - m_min)
     else:
         matte = np.clip(matte, 0.0, 1.0)
@@ -331,7 +333,9 @@ def remove_background_ai(
     # Final offline fallback: smart border background removal
     if raw_alpha is None:
         _report(progress, 0.5, "Falling back to smart border cutout")
-        fallback = remove_bg_smart_border(src, tolerance=32, feather=1)
+        opaque_copy = src.copy()
+        opaque_copy[:, :, 3] = 255
+        fallback = remove_bg_smart_border(opaque_copy, tolerance=32, feather=0.0)
         raw_alpha = fallback[:, :, 3]
         _check_cancel(token)
 
@@ -441,16 +445,16 @@ def _render_gradient(
     angle: float,
     gradient_type: str,
 ) -> np.ndarray:
-    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-    nx = xx / max(w - 1, 1) - 0.5
-    ny = yy / max(h - 1, 1) - 0.5
+    nx = (np.arange(w, dtype=np.float32) / max(w - 1, 1) - 0.5)[None, :]
+    ny = (np.arange(h, dtype=np.float32) / max(h - 1, 1) - 0.5)[:, None]
     if gradient_type.lower() == "radial":
         t = np.clip(np.sqrt(nx * nx + ny * ny) * 2.0, 0.0, 1.0)
     else:
         rad = np.deg2rad(float(angle))
         dx, dy = float(np.cos(rad)), float(np.sin(rad))
+        span = max(abs(dx) + abs(dy), 1e-6)
         proj = nx * dx + ny * dy
-        t = np.clip(proj + 0.5, 0.0, 1.0)
+        t = np.clip(proj / span + 0.5, 0.0, 1.0)
 
     col1 = np.array(c1[:3], dtype=np.float32)[None, None, :]
     col2 = np.array(c2[:3], dtype=np.float32)[None, None, :]
