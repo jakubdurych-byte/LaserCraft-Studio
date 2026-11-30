@@ -110,6 +110,7 @@ from lasercraft.ui.workspaces import MODE_BY_ID, WORKSPACE_MODES, WorkspaceModeB
 from lasercraft.ui.workspaces.export_workspace import ExportWorkspace
 from lasercraft.ui.workspaces.motion_workspace import MotionWorkspace
 from lasercraft.ui.workspaces.photo_panel import PhotoPanel
+from lasercraft.ui.workspaces.video_workspace import VideoWorkspace
 from lasercraft.vector.model import EllipseShape, RectShape, StarShape, Style, TextShape
 
 
@@ -436,12 +437,9 @@ class LaserCraftWindow(QMainWindow):
         self.motion_workspace.exported.connect(lambda p: self.toasts.show_toast("Animation Exported", os.path.basename(p), "success"))
         self.main_stack.addWidget(self.motion_workspace)
 
-        # Page 5: Video Editing Workspace (expanded in Phase 4)
-        self.video_workspace = self._build_mode_placeholder(
-            "Video Studio",
-            "Multi-track timeline editing, cutting, trimming, transitions, color grading, titles, audio & video render.",
-            "mode_video",
-        )
+        # Page 5: DaVinci Resolve-inspired Video Editing Workspace
+        self.video_workspace = VideoWorkspace(self.tasks)
+        self.video_workspace.exported.connect(lambda p: self.toasts.show_toast("Video Rendered", os.path.basename(p), "success"))
         self.main_stack.addWidget(self.video_workspace)
 
         blay.addWidget(self.main_stack, 1)
@@ -862,6 +860,8 @@ class LaserCraftWindow(QMainWindow):
             self.laser_panel.ops_widget.refresh()
         elif canonical == "photo":
             self.photo_panel.refresh()
+        elif canonical == "video" and self.active_controller is not None:
+            self.video_workspace.import_active_canvas_graphic()
         spec = MODE_BY_ID[canonical]
         self.toasts.show_toast("Workspace Handoff", f"Document active in {spec.label} workspace.", "info")
 
@@ -871,6 +871,8 @@ class LaserCraftWindow(QMainWindow):
 
         if prev_wid == "motion" and wid != "motion" and hasattr(self, "motion_workspace"):
             self.motion_workspace.stop_play()
+        if prev_wid == "video" and wid != "video" and hasattr(self, "video_workspace"):
+            self.video_workspace.stop_play()
 
         if prev_mode in ("photo", "raster", "vector", "trace", "laser"):
             self._save_mode_layout(prev_mode)
@@ -921,6 +923,7 @@ class LaserCraftWindow(QMainWindow):
             self._sync_top_bar_context()
             return
         if wid == "video":
+            self.video_workspace.set_controller(self.active_controller)
             self.main_stack.setCurrentIndex(5)
             self._sync_top_bar_context()
             return
@@ -1506,6 +1509,8 @@ class LaserCraftWindow(QMainWindow):
         self.convert_workspace.set_controller(ctrl)
         if hasattr(self, "motion_workspace") and self._workspace_id == "motion":
             self.motion_workspace.set_controller(ctrl)
+        if hasattr(self, "video_workspace") and self._workspace_id == "video":
+            self.video_workspace.set_controller(ctrl)
         self._sync_undo_redo()
         self._sync_save_status()
         self.lbl_cursor.setText("")
@@ -2064,6 +2069,8 @@ class LaserCraftWindow(QMainWindow):
             self._autosave_timer.stop()
         if hasattr(self, "motion_workspace"):
             self.motion_workspace.stop_play()
+        if hasattr(self, "video_workspace"):
+            self.video_workspace.shutdown()
 
         for ctrl in list(self.controllers):
             if ctrl.dirty:
