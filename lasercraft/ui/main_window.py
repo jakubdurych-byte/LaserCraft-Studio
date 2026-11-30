@@ -58,6 +58,9 @@ from lasercraft.ui.panels.layers_panel import LayersPanel
 from lasercraft.ui.panels.properties_panel import PropertiesPanel
 from lasercraft.ui.panels.trace_panel import TracePanel
 from lasercraft.ui.preferences_dialog import StudioPreferencesDialog
+from lasercraft.ui.shortcut_bindings import register_studio_shortcuts
+from lasercraft.ui.shortcut_dialog import ShortcutManagerDialog
+from lasercraft.ui.shortcuts import ShortcutManager, display_shortcut
 from lasercraft.ui.theme_studio import ThemeStudioDialog
 from lasercraft.ui.tool_rail import StudioToolRail
 from lasercraft.ui.toolbar_editor import ToolbarEditorDialog
@@ -145,6 +148,10 @@ class LaserCraftWindow(QMainWindow):
         self._tool_catalog: dict[str, dict[str, str]] = {}
         self._tool_actions: dict[str, QAction] = {}
         self._tool_shortcuts: list[QShortcut] = []
+        self._menu_actions: dict[str, QAction] = {}
+        self._clipboard_shapes: list = []
+        self._clipboard_raster = None
+        self._saved_trace_overlay = None
         self._workspace_id: str = "home"
         self._active_mode: str = "raster"
         self._previous_mode: str | None = None
@@ -155,6 +162,7 @@ class LaserCraftWindow(QMainWindow):
         self._build_ui()
         self._build_tools()
         self._build_menus()
+        self._build_shortcuts()
         self._build_status_bar()
         self._bind_tasks()
 
@@ -268,8 +276,14 @@ class LaserCraftWindow(QMainWindow):
         self.btn_layout.clicked.connect(self._show_layout_menu)
         tlay.addWidget(self.btn_layout)
 
-        self.btn_cmd_search = tool_button("search", "Command Search (Ctrl+K)", self.open_command_palette, size=15)
-        self.btn_cmd_search.setFixedSize(26, 26)
+        self.btn_cmd_search = QPushButton("Search  Ctrl+Shift+P")
+        self.btn_cmd_search.setObjectName("CommandSearchBtn")
+        self.btn_cmd_search.setIcon(icons.icon("search"))
+        self.btn_cmd_search.setIconSize(QSize(13, 13))
+        self.btn_cmd_search.setFixedHeight(26)
+        self.btn_cmd_search.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_cmd_search.setToolTip("Search Commands, Tools & Workspaces (Ctrl+Shift+P / Ctrl+K)")
+        self.btn_cmd_search.clicked.connect(self.open_command_palette)
         tlay.addWidget(self.btn_cmd_search)
 
         self.btn_toggle_inspector = tool_button("panel_right", "Toggle Side Panel (Ctrl+\\)", self._toggle_inspector_visible, checkable=True, size=15)
@@ -505,9 +519,6 @@ class LaserCraftWindow(QMainWindow):
             act.triggered.connect(lambda _=False, tid=tool.id: self.select_tool(tid))
             self._tool_act_group.addAction(act)
             self._tool_actions[tool.id] = act
-            if tool.shortcut:
-                sc = QShortcut(QKeySequence(tool.shortcut), self.canvas, activated=lambda tid=tool.id: self.select_tool(tid))
-                self._tool_shortcuts.append(sc)
 
         self.tool_rail.set_catalog(self._tool_catalog)
         self._rebuild_toolbar()
@@ -533,33 +544,40 @@ class LaserCraftWindow(QMainWindow):
 
         # File
         m_file = mb.addMenu("&File")
-        self._act(m_file, "Studio Home", "Ctrl+Shift+H", "home", lambda: self.switch_workspace("home"))
+        self._act(m_file, "Studio Home", "Ctrl+Shift+H", "home", lambda: self.switch_workspace("home"), action_id="app.home")
         m_file.addSeparator()
-        self._act(m_file, "New Document...", "Ctrl+N", "new", self.new_document_dialog)
-        self._act(m_file, "Open Image / SVG / Project...", "Ctrl+O", "open", self.open_file_dialog)
-        self._act(m_file, "Import Image as Layer...", "Ctrl+Shift+I", "import", self.import_image_as_layer)
+        self._act(m_file, "New Document...", "Ctrl+N", "new", self.new_document_dialog, action_id="file.new")
+        self._act(m_file, "Open Image / SVG / Project...", "Ctrl+O", "open", self.open_file_dialog, action_id="file.open")
+        self._act(m_file, "Open Project (.lcproj)...", "Ctrl+Shift+O", "folder", self.open_project_dialog, action_id="file.open_project")
+        self._act(m_file, "Import Image as Layer...", "Ctrl+Shift+I", "import", self.import_image_as_layer, action_id="file.import_layer")
         self._act(m_file, "Load Sample Laser Design", None, "sample", self.load_sample_artwork)
         m_file.addSeparator()
-        self._act(m_file, "Save Project (.lcproj)", "Ctrl+S", "save", self.save_current_project)
-        self._act(m_file, "Save Project As...", "Ctrl+Shift+S", "save", self.save_project_as)
-        self._act(m_file, "Export / Convert...", "Ctrl+E", "export", self.export_dialog)
+        self._act(m_file, "Save Project (.lcproj)", "Ctrl+S", "save", self.save_current_project, action_id="file.save")
+        self._act(m_file, "Save Project As...", "Ctrl+Shift+S", "save", self.save_project_as, action_id="file.save_as")
+        self._act(m_file, "Export / Convert...", "Ctrl+E", "export", self.export_dialog, action_id="file.export")
         m_send = m_file.addMenu(icons.icon("send"), "Send Document to Workspace")
         for mode in WORKSPACE_MODES:
             self._act(m_send, f"Open in {mode.label}", None, mode.icon, lambda m=mode.id: self.send_to_workspace(m))
         m_file.addSeparator()
-        self._act(m_file, "Close Tab", "Ctrl+W", "close", lambda: self.close_document(self._active_idx))
-        self._act(m_file, "Quit", "Ctrl+Q", None, self.close)
+        self._act(m_file, "Close Tab", "Ctrl+W", "close", lambda: self.close_document(self._active_idx), action_id="file.close")
+        self._act(m_file, "Quit", "Ctrl+Q", None, self.close, action_id="file.quit")
 
         # Edit
         m_edit = mb.addMenu("&Edit")
-        self._act(m_edit, "Undo", "Ctrl+Z", "undo", lambda: self.active_controller.undo() if self.active_controller else None)
-        self._act(m_edit, "Redo", "Ctrl+Y", "redo", lambda: self.active_controller.redo() if self.active_controller else None)
-        QShortcut(QKeySequence("Ctrl+Shift+Z"), self, activated=lambda: self.active_controller.redo() if self.active_controller else None)
+        self._act(m_edit, "Undo", "Ctrl+Z", "undo", lambda: self.active_controller.undo() if self.active_controller else None, action_id="edit.undo")
+        self._act(m_edit, "Redo", "Ctrl+Shift+Z", "redo", lambda: self.active_controller.redo() if self.active_controller else None, action_id="edit.redo")
         m_edit.addSeparator()
-        self._act(m_edit, "Command Palette...", "Ctrl+K", "search", self.open_command_palette)
-        self._act(m_edit, "Theme Studio...", "Ctrl+Shift+T", "palette", self.open_theme_studio)
+        self._act(m_edit, "Cut", "Ctrl+X", "scissors", lambda: self.shortcuts.trigger_shortcut("Ctrl+X"), action_id="edit.cut")
+        self._act(m_edit, "Copy", "Ctrl+C", "copy", lambda: self.shortcuts.trigger_shortcut("Ctrl+C"), action_id="edit.copy")
+        self._act(m_edit, "Paste", "Ctrl+V", "copy", lambda: self.shortcuts.trigger_shortcut("Ctrl+V"), action_id="edit.paste")
+        self._act(m_edit, "Duplicate", "Ctrl+D", "duplicate", lambda: self.shortcuts.trigger_shortcut("Ctrl+D"), action_id="edit.duplicate")
+        self._act(m_edit, "Delete", "Delete", "trash", lambda: self.shortcuts.trigger_shortcut("Delete"), action_id="edit.delete")
+        m_edit.addSeparator()
+        self._act(m_edit, "Command Search...", "Ctrl+Shift+P", "search", self.open_command_palette, action_id="app.command_palette")
+        self._act(m_edit, "Keyboard Shortcuts...", "Ctrl+Alt+K", "keyboard", self.open_shortcut_manager, action_id="app.shortcuts")
+        self._act(m_edit, "Theme Studio...", "Ctrl+Shift+T", "palette", self.open_theme_studio, action_id="app.theme_studio")
         self._act(m_edit, "Customize Toolbar...", None, "toolbar", self.open_toolbar_editor)
-        self._act(m_edit, "Preferences...", "Ctrl+,", "settings", self.preferences_dialog)
+        self._act(m_edit, "Preferences...", "Ctrl+,", "settings", self.preferences_dialog, action_id="app.preferences")
 
         # Image
         m_img = mb.addMenu("&Image")
@@ -575,9 +593,9 @@ class LaserCraftWindow(QMainWindow):
 
         # Select
         m_sel = mb.addMenu("&Select")
-        self._act(m_sel, "Select All", "Ctrl+A", "select_all", self._select_all)
-        self._act(m_sel, "Deselect", "Ctrl+D", "deselect", self._deselect)
-        self._act(m_sel, "Invert Selection", "Ctrl+Shift+V", "selection_invert", lambda: self.cutout_panel._mod_sel("invert"))
+        self._act(m_sel, "Select All", "Ctrl+A", "select_all", self._select_all, action_id="sel.all")
+        self._act(m_sel, "Deselect", "Ctrl+Shift+A", "deselect", self._deselect, action_id="sel.deselect")
+        self._act(m_sel, "Invert Selection", "Ctrl+Shift+V", "selection_invert", lambda: self.cutout_panel._mod_sel("invert"), action_id="sel.invert")
         self._act(m_sel, "Select Subject (AI)", None, "subject", self.cutout_panel._select_subject)
 
         # Tools (all specialized creative & automation workflows cleanly accessible)
@@ -593,18 +611,18 @@ class LaserCraftWindow(QMainWindow):
 
         # View
         m_view = mb.addMenu("&View")
-        self._act(m_view, "Zoom In", "Ctrl+=", "zoom_in", lambda: self._zoom_step(1.25))
-        self._act(m_view, "Zoom Out", "Ctrl+-", "zoom_out", lambda: self._zoom_step(1.0 / 1.25))
-        self._act(m_view, "Fit to Screen", "Ctrl+0", "fit", lambda: self.canvas.fit_to_screen(animate=True))
-        self._act(m_view, "Actual Size (100%)", "Ctrl+1", "actual_size", lambda: self.canvas.set_zoom(1.0, animate=True))
-        self._act(m_view, "Fit Selection", "Ctrl+2", "fit", self.canvas.fit_selection)
+        self._act(m_view, "Zoom In", "Ctrl+=", "zoom_in", lambda: self._zoom_step(1.25), action_id="canvas.zoom_in")
+        self._act(m_view, "Zoom Out", "Ctrl+-", "zoom_out", lambda: self._zoom_step(1.0 / 1.25), action_id="canvas.zoom_out")
+        self._act(m_view, "Fit to Screen", "Ctrl+0", "fit", lambda: self.canvas.fit_to_screen(animate=True), action_id="canvas.fit")
+        self._act(m_view, "Actual Size (100%)", "Ctrl+1", "actual_size", lambda: self.canvas.set_zoom(1.0, animate=True), action_id="canvas.actual_size")
+        self._act(m_view, "Fit Selection", "Ctrl+2", "fit", self.canvas.fit_selection, action_id="canvas.fit_selection")
         m_view.addSeparator()
         self._view_actions: dict[str, QAction] = {
-            "show_rulers": self._toggle_act(m_view, "Show Rulers", "Ctrl+R", self.canvas.show_rulers, lambda v: self._set_canvas_flag("show_rulers", v)),
-            "show_grid": self._toggle_act(m_view, "Show Grid", "Ctrl+'", self.canvas.show_grid, lambda v: self._set_canvas_flag("show_grid", v)),
-            "show_guides": self._toggle_act(m_view, "Show Guides", "Ctrl+;", self.canvas.show_guides, lambda v: self._set_canvas_flag("show_guides", v)),
+            "show_rulers": self._toggle_act(m_view, "Show Rulers", "Ctrl+R", self.canvas.show_rulers, lambda v: self._set_canvas_flag("show_rulers", v), action_id="canvas.rulers"),
+            "show_grid": self._toggle_act(m_view, "Show Grid", "Ctrl+'", self.canvas.show_grid, lambda v: self._set_canvas_flag("show_grid", v), action_id="canvas.grid"),
+            "show_guides": self._toggle_act(m_view, "Show Guides", "Ctrl+;", self.canvas.show_guides, lambda v: self._set_canvas_flag("show_guides", v), action_id="canvas.guides"),
             "snap_to_grid": self._toggle_act(m_view, "Snap to Grid", None, self.canvas.snap_to_grid, lambda v: self._set_canvas_flag("snap_to_grid", v)),
-            "snap_to_objects": self._toggle_act(m_view, "Snap to Objects", None, self.canvas.snap_to_objects, lambda v: self._set_canvas_flag("snap_to_objects", v)),
+            "snap_to_objects": self._toggle_act(m_view, "Snap to Objects", "Ctrl+Shift+;", self.canvas.snap_to_objects, lambda v: self._set_canvas_flag("snap_to_objects", v), action_id="canvas.snap"),
             "show_hud": self._toggle_act(m_view, "Show Canvas Zoom Controls", None, self.canvas.show_hud, self._toggle_floating_hud),
         }
 
@@ -612,9 +630,9 @@ class LaserCraftWindow(QMainWindow):
         m_ws = mb.addMenu("&Workspace")
         m_modes = m_ws.addMenu(icons.icon("mode_raster"), "Creative Modes")
         for mode in WORKSPACE_MODES:
-            self._act(m_modes, f"{mode.label}", mode.shortcut, mode.icon, lambda m=mode.id: self.switch_workspace(m))
+            self._act(m_modes, f"{mode.label}", mode.shortcut, mode.icon, lambda m=mode.id: self.switch_workspace(m), action_id=f"app.mode_{mode.id}")
         m_modes.addSeparator()
-        self._act(m_modes, "Return to Previous Mode", "Alt+Left", "chevron_left", self.return_to_previous_mode)
+        self._act(m_modes, "Return to Previous Mode", "Alt+Left", "chevron_left", self.return_to_previous_mode, action_id="app.mode_prev")
         m_ws.addSeparator()
 
         m_presets = m_ws.addMenu(icons.icon("layout"), "Workspace Presets")
@@ -625,7 +643,7 @@ class LaserCraftWindow(QMainWindow):
         self._act(m_presets, "Restore Default Layout", None, "reset", self.restore_default_layout)
 
         m_panels = m_ws.addMenu(icons.icon("panel_right"), "Side Panels")
-        self._act(m_panels, "Toggle Side Panel", "Ctrl+\\", "panel_right", self._toggle_inspector_visible)
+        self._act(m_panels, "Toggle Side Panel", "Ctrl+\\", "panel_right", self._toggle_inspector_visible, action_id="app.toggle_inspector")
         m_panels.addSeparator()
         for pid, (label, ic_name) in StudioInspector.PANEL_META.items():
             self._act(m_panels, label, None, ic_name, lambda p=pid: self._focus_inspector_panel(p))
@@ -672,22 +690,93 @@ class LaserCraftWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction(icons.icon("palette"), "Open Theme Studio...", self.open_theme_studio)
 
-    def _act(self, menu, text: str, shortcut: str | None, icon_name: str | None, fn: Callable) -> QAction:
+    def _act(
+        self,
+        menu,
+        text: str,
+        shortcut: str | None,
+        icon_name: str | None,
+        fn: Callable,
+        *,
+        action_id: str | None = None,
+    ) -> QAction:
         a = QAction(icons.icon(icon_name) if icon_name else QIcon(), text, self)
         if shortcut:
             a.setShortcut(shortcut)
+            a.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
         a.triggered.connect(lambda _=False: fn())
         menu.addAction(a)
+        if action_id:
+            self._menu_actions[action_id] = a
         return a
 
-    def _toggle_act(self, menu, text: str, shortcut: str | None, checked: bool, fn: Callable[[bool], None]) -> QAction:
+    def _toggle_act(
+        self,
+        menu,
+        text: str,
+        shortcut: str | None,
+        checked: bool,
+        fn: Callable[[bool], None],
+        *,
+        action_id: str | None = None,
+    ) -> QAction:
         a = QAction(text, self, checkable=True)
         a.setChecked(checked)
         if shortcut:
             a.setShortcut(shortcut)
+            a.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
         a.toggled.connect(fn)
         menu.addAction(a)
+        if action_id:
+            self._menu_actions[action_id] = a
         return a
+
+    def _build_shortcuts(self) -> None:
+        self.shortcuts = ShortcutManager(
+            self,
+            lambda: self._workspace_id if self._workspace_id in ("home", "export", "batch") else self._active_mode,
+        )
+        register_studio_shortcuts(self, self.shortcuts)
+        for aid, qa in self._menu_actions.items():
+            self.shortcuts.bind_qaction(aid, qa)
+        self.shortcuts.set_tool_passthrough_predicate(self._tool_consumes_key)
+        self.shortcuts.shortcutsChanged.connect(self._on_shortcuts_changed)
+        # Keep one WidgetShortcut Ctrl+K registration for discoverability & test contract without double-firing
+        self._sc_cmd_k = QShortcut(QKeySequence("Ctrl+K"), self)
+        self._sc_cmd_k.setContext(Qt.ShortcutContext.WidgetShortcut)
+        self._sc_cmd_k.activated.connect(self.open_command_palette)
+        self.shortcuts.install()
+        self._on_shortcuts_changed()
+
+    def _tool_consumes_key(self, event) -> bool:
+        """Let active interactive canvas tools (Crop / Perspective / Pen / Polygon) consume Enter/Esc while mid-edit."""
+        if event.key() not in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Escape):
+            return False
+        tool = self.canvas._tool
+        if tool is None:
+            return False
+        if tool.id == "crop" and getattr(tool, "_rect", None) is not None:
+            return True
+        if tool.id == "perspective_crop" and getattr(tool, "_pts", None):
+            return True
+        if tool.id in ("vec_pen", "select_polygon") and getattr(tool, "_points", None):
+            return True
+        return False
+
+    def _on_shortcuts_changed(self) -> None:
+        # Update live shortcut labels across tool catalog, rail hover previews & top-bar search pill
+        for tid, info in self._tool_catalog.items():
+            sc = self.shortcuts.display_for_tool(tid, info.get("shortcut", ""))
+            info["shortcut"] = sc
+        cmd_sc = self.shortcuts.display_for("app.command_palette") or "Ctrl+Shift+P"
+        self.btn_cmd_search.setText("" if self._compact_mode else f"Search  {cmd_sc}")
+        self.btn_cmd_search.setToolTip(f"Search Commands, Tools & Workspaces ({cmd_sc})")
+        self.tool_rail.rebuild()
+
+    def open_shortcut_manager(self) -> None:
+        dlg = ShortcutManagerDialog(self.shortcuts, parent=self)
+        if dlg.exec():
+            self.toasts.show_toast("Shortcuts Saved", "Keyboard shortcut profile updated.", "success")
 
     def _build_status_bar(self) -> None:
         sb = QStatusBar()
@@ -764,45 +853,73 @@ class LaserCraftWindow(QMainWindow):
         self.tasks.progressChanged.connect(_prog)
 
     # ------------------------------------------------------------------
-    # Command Palette (Ctrl+K)
+    # Command Search Palette (Ctrl+Shift+P / Ctrl+K)
     # ------------------------------------------------------------------
     def open_command_palette(self) -> None:
-        cmds: list[CommandItem] = [
-            CommandItem("New Document...", "File", "new", self.new_document_dialog, "Ctrl+N", "canvas artboard create"),
-            CommandItem("Open Image, SVG, or Project...", "File", "open", self.open_file_dialog, "Ctrl+O", "import load"),
-            CommandItem("Load Sample Laser Badge", "File", "sample", self.load_sample_artwork, "", "demo example"),
-            CommandItem("Export / Convert Artwork...", "File", "export", self.export_dialog, "Ctrl+E", "save png svg webp"),
-            CommandItem("Save Project (.lcproj)", "File", "save", self.save_current_project, "Ctrl+S", "project"),
-            CommandItem("Open Theme Studio...", "Appearance", "palette", self.open_theme_studio, "Ctrl+Shift+T", "colors dark light"),
-            CommandItem("Customize Toolbar...", "Workspace", "toolbar", self.open_toolbar_editor, "", "tools rail"),
-            CommandItem("Preferences...", "Settings", "settings", self.preferences_dialog, "Ctrl+,", "options config"),
-            CommandItem("Fit Canvas to Screen", "View", "fit", lambda: self.canvas.fit_to_screen(animate=True), "Ctrl+0", "zoom reset"),
-            CommandItem("Toggle Right Inspector", "View", "panel_right", self._toggle_inspector_visible, "Ctrl+\\", "panels hide show"),
-            CommandItem("Resize Image...", "Image", "resize", self.resize_image_dialog, "", "scale dimensions"),
-            CommandItem("Auto-Trim Transparent Borders", "Image", "crop", self.auto_trim_active, "", "trim transparent"),
+        cmds: list[CommandItem] = []
+        seen_titles: set[str] = set()
+
+        # 1. All centralized keyboard-accessible actions (with live custom shortcuts & descriptions!)
+        for act in self.shortcuts.all_actions():
+            if act.handler is None:
+                continue
+            sc = self.shortcuts.display_for(act.id)
+            cmds.append(
+                CommandItem(
+                    title=act.title,
+                    category=act.category,
+                    icon_name=act.icon,
+                    action=act.handler,
+                    shortcut=sc,
+                    keywords=f"{act.keywords} {' '.join(act.contexts)}",
+                    description=act.description,
+                )
+            )
+            seen_titles.add(act.title.lower())
+
+        # 2. High-value quick creative workflows & export helpers
+        extras = [
+            CommandItem("Remove Background (AI Cutout)", "Workflow", "ws_cutout", lambda: self.switch_workspace("cutout"), "", "cutout background remove subject", "Automatically isolate subject from background."),
+            CommandItem("AI Upscale & Enhance", "Workflow", "ws_enhance", lambda: self.switch_workspace("enhance"), "", "enhance upscale denoise sharpen", "Upscale resolution and enhance fine detail."),
+            CommandItem("Batch Automation Pipeline", "Workflow", "ws_batch", lambda: self.switch_workspace("batch"), "", "batch folder convert automate", "Process multiple files automatically."),
+            CommandItem("Export PNG / SVG / PDF / DXF...", "Export", "export", self.export_dialog, self.shortcuts.display_for("file.export"), "export png jpg svg pdf dxf webp", "Export artwork in raster or vector formats."),
+            CommandItem("Open Layers Panel", "Layers", "layers", lambda: (self._set_inspector_visible(True), self.inspector.set_active_bottom("layers")), "", "layers panel stack", "Focus the Layers stack in the inspector."),
+            CommandItem("Open History Panel", "Edit", "history", lambda: (self._set_inspector_visible(True), self.inspector.set_active_bottom("history")), "", "undo redo history timeline", "View and jump to any step in undo history."),
+            CommandItem("Customize Toolbar...", "Workspace", "toolbar", self.open_toolbar_editor, "", "tools rail favorites", "Customize visible tools per workspace."),
+            CommandItem("Load Sample Laser Badge", "File", "sample", self.load_sample_artwork, "", "demo example sample", "Open built-in multi-layer demo artwork."),
+            CommandItem("Resize Image...", "Image", "resize", self.resize_image_dialog, "", "scale dimensions pixels", "Resize document pixel dimensions."),
+            CommandItem("Auto-Trim Transparent Borders", "Image", "crop", self.auto_trim_active, "", "trim transparent crop", "Crop away transparent margin pixels."),
         ]
-        # Creative Suite Modes
-        cmds.append(CommandItem("Studio Home Hub", "Mode", "home", lambda: self.switch_workspace("home"), "Ctrl+Shift+H", "home start"))
-        for mode in WORKSPACE_MODES:
-            cmds.append(CommandItem(f"{mode.label} Workspace", "Mode", mode.icon, lambda m=mode.id: self.switch_workspace(m), mode.shortcut, mode.description))
-        cmds.append(CommandItem("AI Background Cutout", "Workflow", "ws_cutout", lambda: self.switch_workspace("cutout"), "", "cutout background remove"))
-        cmds.append(CommandItem("AI Upscale & Enhance", "Workflow", "ws_enhance", lambda: self.switch_workspace("enhance"), "", "enhance upscale"))
-        cmds.append(CommandItem("Batch Automation Pipeline", "Workflow", "ws_batch", lambda: self.switch_workspace("batch"), "", "batch folder automation"))
+        for c in extras:
+            if c.title.lower() not in seen_titles:
+                cmds.append(c)
+                seen_titles.add(c.title.lower())
 
-        # Workspace Personalities
+        # 3. Workspace Presets
         for key, cfg in preferences.WORKSPACE_PRESETS.items():
-            cmds.append(CommandItem(f"Workspace: {cfg['name']}", "Layout", "layout", lambda k=key: self.apply_workspace_preset(k), "", cfg["description"]))
+            cmds.append(CommandItem(f"Layout Preset: {cfg['name']}", "Layout", "layout", lambda k=key: self.apply_workspace_preset(k), "", cfg["description"], cfg["description"]))
 
-        # All Tools
+        # 4. Every Studio Tool
         for tid, info in self._tool_catalog.items():
-            cmds.append(CommandItem(info["name"], "Tool", info["icon"], lambda t=tid: self._select_tool_and_edit(t), info.get("shortcut", ""), info.get("group", "")))
+            title = f"Tool: {info['name']}"
+            if title.lower() not in seen_titles:
+                cmds.append(
+                    CommandItem(
+                        title,
+                        "Tools",
+                        info["icon"],
+                        lambda t=tid: self._select_tool_and_edit(t),
+                        info.get("shortcut", ""),
+                        f"{info.get('group', '')} {tid}",
+                        info.get("tooltip", ""),
+                    )
+                )
 
-        # All Themes
+        # 5. All Themes
         for spec in self.theme_mgr.all_themes():
-            cmds.append(CommandItem(f"Theme: {spec.name}", "Theme", "theme", lambda k=spec.key: self._switch_theme_animated(k), "", spec.description))
+            cmds.append(CommandItem(f"Theme: {spec.name}", "Theme", "theme", lambda k=spec.key: self._switch_theme_animated(k), "", spec.description, spec.description))
 
         dlg = CommandPaletteDialog(cmds, parent=self)
-        # Center nicely near top of window
         center = self.mapToGlobal(self.rect().center())
         dlg.move(center.x() - dlg.width() // 2, self.mapToGlobal(self.rect().topLeft()).y() + 86)
         dlg.exec()
@@ -939,7 +1056,10 @@ class LaserCraftWindow(QMainWindow):
         spec = MODE_BY_ID.get(canonical_mode, MODE_BY_ID["raster"])
         cur_preset, cfg = preferences.resolve_workspace_preset(self.prefs_mgr.prefs.workspace_preset)
 
-        # Workspace-specific grouped tool rail (honoring per-workspace customizations & hidden tools)
+        # Workspace-specific grouped tool rail & subtle workspace personality atmosphere
+        self.tool_rail.set_workspace_accent(spec.accent_color)
+        self.inspector.set_workspace_accent(spec.accent_color)
+        self.canvas.set_workspace_atmosphere(canonical_mode, spec.accent_color)
         self.tool_rail.set_workspace_mode(canonical_mode, spec.tool_groups or None)
 
         # Contextual inspector panels for the active mode / sub-workflow
@@ -1369,6 +1489,7 @@ class LaserCraftWindow(QMainWindow):
             on_apply=lambda: self._apply_all_preferences(animate_theme=False),
             on_open_theme_studio=self.open_theme_studio,
             on_open_toolbar_editor=self.open_toolbar_editor,
+            on_open_shortcuts=self.open_shortcut_manager,
             on_apply_workspace_preset=self.apply_workspace_preset,
             on_save_custom_workspace=self.save_custom_workspace,
             on_restore_default_layout=self.restore_default_layout,
@@ -1768,6 +1889,16 @@ class LaserCraftWindow(QMainWindow):
         if path:
             self.open_path(path)
 
+    def open_project_dialog(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open LaserCraft Project",
+            os.path.expanduser("~"),
+            f"LaserCraft Project (*{PROJECT_EXTENSION});;All Files (*)",
+        )
+        if path:
+            self.open_path(path)
+
     def open_path(self, path: str) -> None:
         try:
             ext = os.path.splitext(path)[1].lower()
@@ -2028,8 +2159,11 @@ class LaserCraftWindow(QMainWindow):
             self._compact_mode = is_compact
             if is_compact:
                 self.lbl_save_status.setVisible(False)
+                self.btn_cmd_search.setText("")
             else:
                 self._sync_save_status()
+                cmd_sc = self.shortcuts.display_for("app.command_palette") if hasattr(self, "shortcuts") else "Ctrl+Shift+P"
+                self.btn_cmd_search.setText(f"Search  {cmd_sc}")
         if w < 960 and self.inspector.isVisible():
             self.inspector.set_layers_collapsed(True)
 
@@ -2194,4 +2328,6 @@ class LaserCraftWindow(QMainWindow):
         for ctrl in self.controllers:
             clear_autosave(self._autosave_key(ctrl))
         self.tasks.shutdown()
+        if hasattr(self, "shortcuts"):
+            self.shortcuts.uninstall()
         super().closeEvent(event)

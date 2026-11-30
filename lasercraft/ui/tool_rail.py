@@ -194,11 +194,18 @@ class _ToolGroupButton(QToolButton):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        # Subtle active accent bar on left edge when selected
+        # Signature active laser-bar indicator + subtle ambient aura on left edge when selected
         if self.isChecked():
+            acc = QColor(pal.accent)
+            bar_r = QRectF(1.0, 6.0, 2.8, max(10.0, float(self.height()) - 12.0))
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(pal.accent))
-            painter.drawRoundedRect(QRectF(1.0, 7.0, 2.5, max(8.0, float(self.height()) - 14.0)), 1.2, 1.2)
+            if pal.ambient_glow and preferences.current().ambient_glow:
+                glow = QColor(acc)
+                glow.setAlpha(68 if pal.dark else 36)
+                painter.setBrush(glow)
+                painter.drawRoundedRect(bar_r.adjusted(-1.0, -2.0, 2.5, 2.0), 2.6, 2.6)
+            painter.setBrush(acc)
+            painter.drawRoundedRect(bar_r, 1.4, 1.4)
 
         # Subtle top-right accent pin dot on pinned favorites
         if self._is_pinned:
@@ -231,6 +238,7 @@ class StudioToolRail(QWidget):
         self.setObjectName("ToolRailSurface")
         self._catalog: dict[str, dict[str, str]] = {}
         self._workspace_mode: str = "raster"
+        self._workspace_accent: str | None = None
         self._active_tool: str = "vec_select"
         self._group_active: dict[str, str] = dict(getattr(preferences.current(), "tool_group_last_used", {}) or {})
         self._custom_groups: list[dict[str, Any]] | None = None
@@ -290,6 +298,20 @@ class StudioToolRail(QWidget):
         self._workspace_mode = mode_id or "raster"
         self._custom_groups = list(groups) if groups is not None else None
         self.rebuild()
+
+    def set_workspace_accent(self, accent_hex: str | None) -> None:
+        self._workspace_accent = accent_hex
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        pal = theme.current()
+        acc = QColor(self._workspace_accent or pal.accent)
+        p = QPainter(self)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(acc)
+        p.drawRect(QRectF(0.0, 0.0, float(self.width()), 2.0))
+        p.end()
 
     @property
     def workspace_mode(self) -> str:

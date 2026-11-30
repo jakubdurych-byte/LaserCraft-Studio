@@ -425,6 +425,190 @@ def mix_themes(
 # 18 Distinct Hand-Crafted Built-in Themes
 # ======================================================================
 BUILTIN_THEMES: dict[str, ThemeSpec] = {
+    "obsidian_studio": ThemeSpec(
+        key="obsidian_studio",
+        name="Obsidian Studio",
+        dark=True,
+        description="Signature LaserCraft obsidian carbon atelier with ember-gold precision accents and prism cyan highlights.",
+        window="#0b0c10",
+        panel="#12141b",
+        panel_alt="#191c26",
+        sidebar="#0e1016",
+        toolbar="#101219",
+        pasteboard="#07080b",
+        field="#1a1d28",
+        field_hover="#232736",
+        button="#1c202c",
+        button_hover="#262b3b",
+        selection="#302413",
+        highlight="#221a0e",
+        border="#242836",
+        border_strong="#363c50",
+        divider="#1b1f2b",
+        text="#f2f3f7",
+        text_dim="#9fa7bd",
+        text_faint="#676f87",
+        accent="#f59f1f",
+        accent_secondary="#38bdf8",
+        accent_hover="#ffb340",
+        accent_text="#140e03",
+        danger="#f43f5e",
+        warning="#fbbf24",
+        success="#22c55e",
+        info="#38bdf8",
+        gradient_enabled=True,
+        gradient_start="#f59f1f",
+        gradient_end="#f97316",
+        gradient_angle=135,
+        ambient_glow=True,
+        surface_texture="dots",
+        background_effect="ambient_mesh",
+        panel_style="elevated",
+        toolbar_style="solid",
+        canvas_style="micro_dots",
+        corner_radius=7,
+        border_width=1,
+        icon_stroke=1.65,
+        shadow_intensity=62,
+    ),
+    "warm_studio": ThemeSpec(
+        key="warm_studio",
+        name="Warm Studio",
+        dark=True,
+        description="Tactile warm espresso-charcoal creative suite with terracotta copper and brushed brass tones.",
+        window="#13110f",
+        panel="#1b1815",
+        panel_alt="#24201c",
+        sidebar="#161311",
+        toolbar="#181512",
+        pasteboard="#0c0a09",
+        field="#24201c",
+        field_hover="#2f2a24",
+        button="#26221e",
+        button_hover="#332d27",
+        selection="#3a2319",
+        highlight="#2b1b14",
+        border="#302a25",
+        border_strong="#473f37",
+        divider="#24201c",
+        text="#f5f1eb",
+        text_dim="#aba399",
+        text_faint="#726a61",
+        accent="#e87948",
+        accent_secondary="#e9b96e",
+        accent_hover="#f39267",
+        accent_text="#190b04",
+        danger="#ef4444",
+        warning="#f59e0b",
+        success="#34d399",
+        info="#60a5fa",
+        gradient_enabled=False,
+        gradient_start="#e87948",
+        gradient_end="#e9b96e",
+        gradient_angle=135,
+        ambient_glow=True,
+        surface_texture="grain",
+        background_effect="ambient_mesh",
+        panel_style="flat",
+        toolbar_style="solid",
+        canvas_style="vignette",
+        corner_radius=7,
+        border_width=1,
+        icon_stroke=1.65,
+        shadow_intensity=54,
+    ),
+    "deep_ocean": ThemeSpec(
+        key="deep_ocean",
+        name="Deep Ocean",
+        dark=True,
+        description="Abyssal midnight-navy studio illuminated by crisp bioluminescent cyan accents.",
+        window="#08111c",
+        panel="#0e1a2b",
+        panel_alt="#15243a",
+        sidebar="#0a1523",
+        toolbar="#0c1828",
+        pasteboard="#050b13",
+        field="#15243a",
+        field_hover="#1d314d",
+        button="#16273e",
+        button_hover="#1f3554",
+        selection="#0e3a52",
+        highlight="#0b2b3d",
+        border="#1e324d",
+        border_strong="#2e4a70",
+        divider="#15243a",
+        text="#eef6ff",
+        text_dim="#92aec9",
+        text_faint="#587391",
+        accent="#22d3ee",
+        accent_secondary="#60a5fa",
+        accent_hover="#52e1f6",
+        accent_text="#04151c",
+        danger="#f43f5e",
+        warning="#fbbf24",
+        success="#2dd4bf",
+        info="#38bdf8",
+        gradient_enabled=True,
+        gradient_start="#22d3ee",
+        gradient_end="#3b82f6",
+        gradient_angle=135,
+        ambient_glow=True,
+        surface_texture="dots",
+        background_effect="aurora_wave",
+        panel_style="elevated",
+        toolbar_style="solid",
+        canvas_style="blueprint",
+        corner_radius=8,
+        border_width=1,
+        icon_stroke=1.6,
+        shadow_intensity=58,
+    ),
+    "light_canvas": ThemeSpec(
+        key="light_canvas",
+        name="Light Canvas",
+        dark=False,
+        description="Crisp gallery-daylight studio with LaserCraft precision amber and cobalt-cyan technical accents.",
+        window="#eff1f5",
+        panel="#ffffff",
+        panel_alt="#f4f6fa",
+        sidebar="#f6f7fa",
+        toolbar="#f9fafc",
+        pasteboard="#e3e6ee",
+        field="#f4f6fa",
+        field_hover="#e9edf5",
+        button="#f2f4f8",
+        button_hover="#e6eaf2",
+        selection="#fef3c7",
+        highlight="#fffbeb",
+        border="#dce0ea",
+        border_strong="#bcc3d4",
+        divider="#e4e7f0",
+        text="#131620",
+        text_dim="#4f566b",
+        text_faint="#7c8499",
+        accent="#d97706",
+        accent_secondary="#0284c7",
+        accent_hover="#b45309",
+        accent_text="#ffffff",
+        danger="#dc2626",
+        warning="#d97706",
+        success="#16a34a",
+        info="#0284c7",
+        gradient_enabled=False,
+        gradient_start="#d97706",
+        gradient_end="#ea580c",
+        gradient_angle=135,
+        ambient_glow=False,
+        surface_texture="dots",
+        background_effect="none",
+        panel_style="bordered",
+        toolbar_style="solid",
+        canvas_style="micro_dots",
+        corner_radius=7,
+        border_width=1,
+        icon_stroke=1.6,
+        shadow_intensity=24,
+    ),
     "laser_forge": ThemeSpec(
         key="laser_forge",
         name="Laser Forge",
@@ -1256,11 +1440,11 @@ BUILTIN_THEMES: dict[str, ThemeSpec] = {
 }
 
 THEME_ALIASES: dict[str, str] = {
-    "daylight": "light_studio",
+    "daylight": "light_canvas",
     "midnight": "midnight_studio",
 }
 
-DEFAULT_THEME = "midnight_studio"
+DEFAULT_THEME = "obsidian_studio"
 
 THEMES: dict[str, ThemeSpec] = dict(BUILTIN_THEMES)
 _current: ThemeSpec = BUILTIN_THEMES[DEFAULT_THEME]
@@ -1295,7 +1479,7 @@ def detect_system_dark() -> bool:
     return True
 
 
-def resolve_theme_key(key: str, *, system_dark_key: str = "midnight_studio", system_light_key: str = "alabaster_atelier") -> str:
+def resolve_theme_key(key: str, *, system_dark_key: str = "obsidian_studio", system_light_key: str = "light_canvas") -> str:
     if key == "system":
         return system_dark_key if detect_system_dark() else system_light_key
     mapped = THEME_ALIASES.get(key, key)
@@ -1780,7 +1964,7 @@ QMenu::indicator {{
 
 /* ==================== Unified Top Application Bar ==================== */
 QWidget#WorkspaceBar, QWidget#StudioTopBar {{
-    background: {topbar_bg};
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {lighten(p.sidebar, 0.03) if p.dark else p.panel}, stop:1 {p.sidebar});
     border-bottom: 1px solid {p.divider};
 }}
 
@@ -1788,38 +1972,57 @@ QFrame#ModeSwitcherBar {{
     background: {p.panel};
     border-bottom: 1px solid {p.divider};
 }}
+QFrame#ModeCapsule {{
+    background: {rgba_css('#000000', 0.30) if p.dark else rgba_css('#0f172a', 0.055)};
+    border: 1px solid {p.border};
+    border-radius: {max(7, r + 1)}px;
+}}
 QToolButton#ModeTabBtn {{
     background: transparent;
-    border: 1px solid transparent;
+    border: none;
     border-radius: {max(5, r_sm + 1)}px;
     color: {p.text_dim};
     font-size: {max(10, fpx - 1)}px;
     font-weight: 500;
-    padding: 2px 9px;
+    padding: 2px 10px;
 }}
 QToolButton#ModeTabBtn:hover {{
-    background: {subtle_text_hover};
     color: {p.text};
 }}
 QToolButton#ModeTabBtn:checked {{
-    background: {subtle_accent_bg};
-    border-color: {rgba_css(p.accent, 0.35)};
-    color: {p.accent if p.dark else p.text};
-    font-weight: 600;
+    background: transparent;
+    color: {p.text};
+    font-weight: 700;
+}}
+QLabel#ModeTagPill {{
+    background: {p.panel_alt};
+    border: 1px solid {p.border};
+    border-radius: {max(4, r_sm)}px;
+    color: {p.text_dim};
+    font-size: {max(9, fpx - 3)}px;
+    font-weight: 700;
+    letter-spacing: 0.7px;
+    text-transform: uppercase;
+    padding: 2px 7px;
 }}
 QPushButton#ModeSendBtn {{
-    background: transparent;
+    background: {rgba_css(p.panel_alt, 0.65)};
     border: 1px solid {p.border};
     border-radius: {max(5, r_sm + 1)}px;
     color: {p.text_dim};
     font-size: {max(10, fpx - 1)}px;
-    font-weight: 500;
-    padding: 2px 9px;
+    font-weight: 600;
+    padding: 2px 10px;
 }}
 QPushButton#ModeSendBtn:hover {{
-    background: {subtle_text_hover};
+    background: {p.button_hover};
     border-color: {p.border_strong};
     color: {p.text};
+}}
+QFrame#ShortcutHudPill {{
+    background: {rgba_css(p.panel, 0.94)};
+    border: 1px solid {p.border_strong};
+    border-radius: {max(9, r + 3)}px;
 }}
 
 QLabel#BrandTitle {{
@@ -1910,6 +2113,7 @@ QTabBar#DocTabs::tab:selected {{
     background: {p.panel_alt};
     color: {p.text};
     border: 1px solid {p.border};
+    border-top: 2px solid {p.accent};
     font-weight: 600;
 }}
 
@@ -1931,8 +2135,21 @@ QLabel#ToolNameBadge {{
 
 /* ==================== Left Tool Rail & Grouped Flyouts ==================== */
 QWidget#ToolRailSurface, QToolBar#ToolsBar {{
-    background: {p.toolbar};
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {p.toolbar}, stop:1 {darken(p.toolbar, 0.04) if p.dark else p.sidebar});
     border-right: 1px solid {p.divider};
+}}
+QWidget#ToolRailSurface QToolButton {{
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: {r}px;
+}}
+QWidget#ToolRailSurface QToolButton:hover {{
+    background: {subtle_text_hover};
+    border-color: {p.border};
+}}
+QWidget#ToolRailSurface QToolButton:checked {{
+    background: {subtle_accent_bg};
+    border-color: {rgba_css(p.accent, 0.42)};
 }}
 QToolBar {{
     background: {p.toolbar};
@@ -2505,6 +2722,9 @@ QListWidget::item:selected, QTreeWidget::item:selected, QTreeView::item:selected
     background: {p.selection};
     color: {p.text};
 }}
+QTreeWidget::branch:selected, QTreeView::branch:selected {{
+    background: {p.panel};
+}}
 QListWidget::item:hover, QTreeWidget::item:hover, QTreeView::item:hover {{
     background: {subtle_text_hover};
 }}
@@ -2685,11 +2905,13 @@ QLabel#Success {{
 
 QFrame#Separator {{
     background: {p.divider};
+    border: none;
     max-height: 1px;
     min-height: 1px;
 }}
 QFrame#VDivider {{
     background: {p.divider};
+    border: none;
     max-width: 1px;
     min-width: 1px;
 }}

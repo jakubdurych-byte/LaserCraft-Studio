@@ -47,6 +47,7 @@ class StudioPreferencesDialog(QDialog):
         on_apply: Callable[[], None] | None = None,
         on_open_theme_studio: Callable[[], None] | None = None,
         on_open_toolbar_editor: Callable[[], None] | None = None,
+        on_open_shortcuts: Callable[[], None] | None = None,
         on_apply_workspace_preset: Callable[[str], None] | None = None,
         on_save_custom_workspace: Callable[[str], None] | None = None,
         on_restore_default_layout: Callable[[], None] | None = None,
@@ -61,6 +62,7 @@ class StudioPreferencesDialog(QDialog):
         self._on_apply = on_apply
         self._on_open_theme_studio = on_open_theme_studio
         self._on_open_toolbar_editor = on_open_toolbar_editor
+        self._on_open_shortcuts = on_open_shortcuts
         self._on_apply_workspace_preset = on_apply_workspace_preset
         self._on_save_custom_workspace = on_save_custom_workspace
         self._on_restore_default_layout = on_restore_default_layout
@@ -299,6 +301,8 @@ class StudioPreferencesDialog(QDialog):
 
         tb_row = QHBoxLayout()
         tb_row.addWidget(button("Customize Toolbar...", "toolbar", self._open_toolbar_editor))
+        if self._on_open_shortcuts is not None:
+            tb_row.addWidget(button("Keyboard Shortcuts...", "keyboard", self._on_open_shortcuts))
         tb_row.addWidget(button("Reset Toolbar", "reset", self._reset_toolbar, tertiary=True))
         tb_row.addStretch(1)
         adv_tb.addLayout(tb_row)

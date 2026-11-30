@@ -136,6 +136,8 @@ class StudioCanvas(QWidget):
         self._hud_icon_buttons: list[tuple[QToolButton, str]] = []
         self._hover_over_split: bool = False
         self._hover_over_ruler: bool = False
+        self._workspace_mode: str = "raster"
+        self._workspace_accent: str | None = None
 
         self._checker_dark = self._make_checker(10, True)
         self._checker_light = self._make_checker(10, False)
@@ -143,6 +145,7 @@ class StudioCanvas(QWidget):
         self._build_floating_hud()
         self._build_floating_context_bar()
         self._build_processing_pill()
+        self._build_shortcut_hud_pill()
         self._sync_overlays()
 
     # ------------------------------------------------------------------
@@ -280,7 +283,7 @@ class StudioCanvas(QWidget):
             self._ctx_lay.addWidget(_cbtn("scissors", "Keep Selected Cutout", "sel_keep", "Cutout"))
             self._ctx_lay.addWidget(_cbtn("selection_invert", "Invert Selection", "sel_invert"))
             self._ctx_lay.addWidget(_cbtn("feather", "Feather 3px", "sel_feather"))
-            self._ctx_lay.addWidget(_cbtn("deselect", "Deselect (Ctrl+D)", "sel_clear"))
+            self._ctx_lay.addWidget(_cbtn("deselect", "Deselect (Ctrl+Shift+A)", "sel_clear"))
             self._ctx_lay.activate()
             self.ctx_bar.adjustSize()
             self.ctx_bar.setVisible(True)
@@ -319,6 +322,56 @@ class StudioCanvas(QWidget):
             py = (r + 48) if self.ctx_bar.isVisible() else (r + 12)
             self.proc_pill.move(px, py)
             self.proc_pill.raise_()
+        if hasattr(self, "shortcut_hud") and self.shortcut_hud.isVisible():
+            self.shortcut_hud.resize(self.shortcut_hud.sizeHint())
+            sx = max(r + 10, (w + r - self.shortcut_hud.width()) // 2)
+            sy = max(r + 16, h - self.shortcut_hud.height() - 48)
+            self.shortcut_hud.move(sx, sy)
+            self.shortcut_hud.raise_()
+
+    def _build_shortcut_hud_pill(self) -> None:
+        self.shortcut_hud = QFrame(self)
+        self.shortcut_hud.setObjectName("ShortcutHudPill")
+        self.shortcut_hud.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        sl = QHBoxLayout(self.shortcut_hud)
+        sl.setContentsMargins(12, 6, 12, 6)
+        sl.setSpacing(8)
+        self._shud_icon = QLabel(self.shortcut_hud)
+        self._shud_icon.setFixedSize(15, 15)
+        self._shud_label = QLabel("", self.shortcut_hud)
+        self._shud_label.setObjectName("Hint")
+        self._shud_val = QLabel("", self.shortcut_hud)
+        self._shud_val.setObjectName("AccentBadge")
+        sl.addWidget(self._shud_icon)
+        sl.addWidget(self._shud_label)
+        sl.addWidget(self._shud_val)
+        self.shortcut_hud.setVisible(False)
+        self._shud_timer = QTimer(self)
+        self._shud_timer.setSingleShot(True)
+        self._shud_timer.setInterval(1150)
+        self._shud_timer.timeout.connect(lambda: self.shortcut_hud.setVisible(False))
+
+    def show_hud_feedback(self, title: str, value: str = "", icon_name: str = "sliders") -> None:
+        """Briefly display a sleek tactile on-canvas pill (e.g. 'Brush Size: 42 px')."""
+        pal = theme.current()
+        self._shud_icon.setPixmap(icons.pixmap(icon_name, 14, self._workspace_accent or pal.accent))
+        self._shud_label.setText(title)
+        self._shud_val.setText(value)
+        self._shud_val.setVisible(bool(value))
+        self.shortcut_hud.adjustSize()
+        self.shortcut_hud.setVisible(True)
+        self._reposition_overlays()
+        self._shud_timer.start()
+
+    def set_workspace_atmosphere(self, mode_id: str, accent_hex: str | None = None) -> None:
+        """Adapt subtle canvas surroundings & artboard registration marks to the active workspace."""
+        self._workspace_mode = mode_id or "raster"
+        self._workspace_accent = accent_hex
+        self._env_tile_cache = None
+        if hasattr(self, "shortcut_hud"):
+            self._shud_timer.stop()
+            self.shortcut_hud.setVisible(False)
+        self.update()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -834,7 +887,7 @@ class StudioCanvas(QWidget):
         elif self.doc.selection is not None:
             menu.addAction(icons.icon("scissors"), "Keep Selection Cutout", lambda: self.quickActionRequested.emit("sel_keep"))
             menu.addAction(icons.icon("selection_invert"), "Invert Selection", lambda: self.quickActionRequested.emit("sel_invert"))
-            menu.addAction(icons.icon("deselect"), "Deselect (Ctrl+D)", lambda: self.quickActionRequested.emit("sel_clear"))
+            menu.addAction(icons.icon("deselect"), "Deselect (Ctrl+Shift+A)", lambda: self.quickActionRequested.emit("sel_clear"))
             menu.addSeparator()
         elif isinstance(self.doc.active_layer, RasterLayer):
             menu.addAction(icons.icon("ws_cutout"), "Remove Background...", lambda: self.quickActionRequested.emit("open_cutout"))
@@ -1092,10 +1145,17 @@ class StudioCanvas(QWidget):
         pref_env = preferences.current().canvas_environment
         if pref_env and pref_env != "theme":
             return pref_env
-        return getattr(pal, "canvas_style", "studio_matte")
+        mode_envs = {
+            "photo": "vignette",
+            "vector": "blueprint",
+            "laser": "blueprint",
+            "trace": "micro_dots",
+        }
+        return mode_envs.get(self._workspace_mode, getattr(pal, "canvas_style", "studio_matte"))
 
     def _get_env_tile(self, env: str, pal: theme.ThemeSpec) -> QPixmap:
-        key_col = pal.text_faint if env == "micro_dots" else (pal.accent if pal.dark else pal.border_strong)
+        ws_col = self._workspace_accent or pal.accent
+        key_col = pal.text_faint if env == "micro_dots" else (ws_col if pal.dark else pal.border_strong)
         if self._env_tile_cache is not None:
             c_env, c_col, c_dark, c_pm = self._env_tile_cache
             if c_env == env and c_col == key_col and c_dark == pal.dark:
@@ -1173,7 +1233,7 @@ class StudioCanvas(QWidget):
             painter.rotate(self._view_rotation)
             painter.translate(-c.x(), -c.y())
 
-        # Subtle Figma-like artboard title whisper above top-left edge
+        # Subtle Figma-like artboard title whisper above top-left edge (shows physical mm in Laser mode!)
         if doc_rect.top() > r + 18 and doc_rect.width() > 140:
             painter.save()
             f = QFont()
@@ -1181,7 +1241,13 @@ class StudioCanvas(QWidget):
             f.setWeight(QFont.Weight.Medium)
             painter.setFont(f)
             painter.setPen(QColor(pal.text_faint))
-            tag = f"{self.doc.name}   ·   {self.doc.width} × {self.doc.height} px"
+            if self._workspace_mode == "laser":
+                dpi = max(1.0, float(self.doc.dpi))
+                w_mm = self.doc.width * 25.4 / dpi
+                h_mm = self.doc.height * 25.4 / dpi
+                tag = f"{self.doc.name}   ·   {w_mm:.1f} × {h_mm:.1f} mm  ({self.doc.width} × {self.doc.height} px)"
+            else:
+                tag = f"{self.doc.name}   ·   {self.doc.width} × {self.doc.height} px"
             painter.drawText(QPointF(doc_rect.left() + 1, doc_rect.top() - 7), tag)
             painter.restore()
 
@@ -1262,10 +1328,30 @@ class StudioCanvas(QWidget):
             painter.drawImage(doc_rect, self._overlay_qimg)
             painter.restore()
 
-        # Crisp 1px artboard boundary
-        painter.setPen(QPen(QColor(pal.border_strong), 1.0))
+        # Crisp 1px artboard boundary + subtle workspace-specific corner registration marks
+        ws_col = QColor(self._workspace_accent or pal.accent)
+        frame_col = QColor(ws_col)
+        frame_col.setAlpha(120 if self._workspace_mode == "laser" else 0)
+        painter.setPen(QPen(frame_col if self._workspace_mode == "laser" else QColor(pal.border_strong), 1.0))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRect(doc_rect)
+        if self._workspace_mode in ("photo", "vector", "trace", "laser") and doc_rect.width() > 80 and doc_rect.height() > 80:
+            painter.save()
+            tick_col = QColor(ws_col)
+            tick_col.setAlpha(135 if pal.dark else 155)
+            painter.setPen(QPen(tick_col, 1.25))
+            arm = 9.0
+            off = 5.0
+            l, tp, rt, bt = doc_rect.left(), doc_rect.top(), doc_rect.right(), doc_rect.bottom()
+            # Four crisp exterior L-bracket registration marks
+            for cx, cy, sx, sy in ((l - off, tp - off, 1, 1), (rt + off, tp - off, -1, 1), (l - off, bt + off, 1, -1), (rt + off, bt + off, -1, -1)):
+                painter.drawLine(QPointF(cx, cy), QPointF(cx + sx * arm, cy))
+                painter.drawLine(QPointF(cx, cy), QPointF(cx, cy + sy * arm))
+            # Laser fabrication origin crosshair (0,0 mm)
+            if self._workspace_mode == "laser":
+                painter.setPen(QPen(tick_col, 1.0))
+                painter.drawEllipse(QPointF(l, tp), 3.5, 3.5)
+            painter.restore()
 
         if self.show_grid and self.grid_spacing * self._zoom >= 6.0:
             grid_col = QColor(0, 0, 0, 34) if (self.backdrop == "white" or (self.backdrop == "checker" and not pal.dark)) else QColor(255, 255, 255, 32)

@@ -190,9 +190,9 @@ class StudioPreferences:
     """All user-customizable preferences persisted to JSON across launches."""
 
     # Appearance & Themes
-    theme_key: str = "midnight_studio"  # any theme key or "system"
-    system_dark_theme: str = "midnight_studio"
-    system_light_theme: str = "alabaster_atelier"
+    theme_key: str = "obsidian_studio"  # any theme key or "system"
+    system_dark_theme: str = "obsidian_studio"
+    system_light_theme: str = "light_canvas"
     ui_density: str = "comfortable"  # compact | comfortable | spacious
     ambient_glow: bool = True
     background_gradients: bool = True
@@ -242,6 +242,7 @@ class StudioPreferences:
     recent_tools: list[str] = field(default_factory=list)
     workspace_toolbars: dict[str, list[str]] = field(default_factory=dict)
     workspace_hidden_tools: dict[str, list[str]] = field(default_factory=dict)
+    custom_shortcuts: dict[str, list[str]] = field(default_factory=dict)
 
     # Canvas Defaults & Environment
     canvas_backdrop: str = "checker"  # checker | dark | gray | white

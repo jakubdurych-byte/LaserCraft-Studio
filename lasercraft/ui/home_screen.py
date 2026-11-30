@@ -101,23 +101,52 @@ class _HeroCanvasBanner(QFrame):
             rad.setColorAt(1.0, c2)
             painter.fillRect(rect, rad)
 
-        # Subtle geometric vector curve accent on far right
-        cx = self.width() - 88.0
+        # Subtle geometric laser-craft precision focal reticle & dual-accent Bézier curve
+        cx = self.width() - 96.0
         cy = self.height() * 0.52
         grid_col = QColor(pal.border_strong)
-        grid_col.setAlpha(36 if pal.dark else 48)
+        grid_col.setAlpha(42 if pal.dark else 52)
         painter.setPen(QPen(grid_col, 1.0))
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        for radius in (36.0, 68.0):
+        for radius in (26.0, 52.0, 82.0):
             painter.drawEllipse(QPointF(cx, cy), radius, radius)
+        # Optical crosshairs
+        painter.drawLine(QPointF(cx - 96, cy), QPointF(cx + 96, cy))
+        painter.drawLine(QPointF(cx, cy - 64), QPointF(cx, cy + 64))
 
         curve = QPainterPath()
-        curve.moveTo(cx - 72, cy + 32)
-        curve.cubicTo(cx - 24, cy - 52, cx + 22, cy + 46, cx + 68, cy - 28)
+        p0 = QPointF(cx - 78, cy + 34)
+        c1 = QPointF(cx - 26, cy - 58)
+        c2 = QPointF(cx + 24, cy + 50)
+        p3 = QPointF(cx + 74, cy - 30)
+        curve.moveTo(p0)
+        curve.cubicTo(c1, c2, p3)
         acc = QColor(pal.accent)
-        acc.setAlpha(155)
-        painter.setPen(QPen(acc, 1.5))
+        acc.setAlpha(185)
+        painter.setPen(QPen(acc, 2.0))
         painter.drawPath(curve)
+
+        # Secondary prism-cyan tangent handles + crisp anchor squares
+        sec = QColor(pal.accent_secondary)
+        sec.setAlpha(165)
+        painter.setPen(QPen(sec, 1.1))
+        painter.drawLine(p0, c1)
+        painter.drawLine(p3, c2)
+        painter.setBrush(sec)
+        for hp in (c1, c2):
+            painter.drawEllipse(hp, 2.8, 2.8)
+        painter.setBrush(QColor(pal.panel))
+        painter.setPen(QPen(acc, 1.5))
+        for ap in (p0, p3):
+            painter.drawRect(QRectF(ap.x() - 3.2, ap.y() - 3.2, 6.4, 6.4))
+        # Luminous focal spark at center
+        painter.setPen(Qt.PenStyle.NoPen)
+        glow = QColor(pal.accent)
+        glow.setAlpha(90)
+        painter.setBrush(glow)
+        painter.drawEllipse(QPointF(cx, cy), 8.0, 8.0)
+        painter.setBrush(QColor(pal.accent))
+        painter.drawEllipse(QPointF(cx, cy), 3.0, 3.0)
 
         if self._drag_hover:
             veil = QColor(pal.accent)

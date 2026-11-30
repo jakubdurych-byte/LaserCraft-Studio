@@ -86,7 +86,7 @@ class MoveLayerTool(CanvasTool):
     id = "move_layer"
     name = "Move Layer"
     icon_name = "move"
-    shortcut = "M"
+    shortcut = ""
     group = "raster"
     tooltip = "Move the active raster layer (M)"
 
@@ -207,7 +207,7 @@ class RectSelectTool(_BaseSelectionTool):
     id = "select_rect"
     name = "Rectangle Select"
     icon_name = "marquee_rect"
-    shortcut = "U"
+    shortcut = "M"
     tooltip = "Rectangular marquee selection (Shift=Add, Alt=Subtract)"
 
     def __init__(self, canvas) -> None:

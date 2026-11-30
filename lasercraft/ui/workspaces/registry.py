@@ -22,6 +22,9 @@ class WorkspaceMode:
     show_layers_drawer: bool = True
     show_rulers: bool = False
     inspector_width: int = 304
+    accent_color: str = "#f59f1f"
+    atmosphere: str = "atelier"
+    tagline: str = "Studio"
     tool_groups: tuple[dict[str, Any], ...] = field(default_factory=tuple)
 
 
@@ -135,6 +138,9 @@ WORKSPACE_MODES: list[WorkspaceMode] = [
         show_layers_drawer=False,
         show_rulers=False,
         inspector_width=318,
+        accent_color="#e6b35a",
+        atmosphere="darkroom",
+        tagline="Darkroom",
         tool_groups=(
             GRP_CROP_PHOTO,
             GRP_STRAIGHTEN,
@@ -163,6 +169,9 @@ WORKSPACE_MODES: list[WorkspaceMode] = [
         show_layers_drawer=True,
         show_rulers=False,
         inspector_width=304,
+        accent_color="#8b7bff",
+        atmosphere="atelier",
+        tagline="Pixel Studio",
         tool_groups=(
             GRP_SELECT_MOVE,
             GRP_MARQUEE,
@@ -196,6 +205,9 @@ WORKSPACE_MODES: list[WorkspaceMode] = [
         show_layers_drawer=True,
         show_rulers=True,
         inspector_width=306,
+        accent_color="#38bdf8",
+        atmosphere="blueprint",
+        tagline="Precision SVG",
         tool_groups=(
             GRP_VEC_SELECT_ONLY,
             GRP_VEC_NODE,
@@ -225,6 +237,9 @@ WORKSPACE_MODES: list[WorkspaceMode] = [
         show_layers_drawer=True,
         show_rulers=False,
         inspector_width=312,
+        accent_color="#10b981",
+        atmosphere="matrix",
+        tagline="Vector Trace",
         tool_groups=(
             GRP_TRACE,
             GRP_SELECTION,
@@ -254,6 +269,9 @@ WORKSPACE_MODES: list[WorkspaceMode] = [
         show_layers_drawer=True,
         show_rulers=True,
         inspector_width=328,
+        accent_color="#f59e0b",
+        atmosphere="laser_bed",
+        tagline="Fabrication",
         tool_groups=(
             GRP_SELECT_MOVE,
             GRP_VEC_NODE,
@@ -285,6 +303,9 @@ WORKSPACE_MODES: list[WorkspaceMode] = [
         show_layers_drawer=True,
         show_rulers=False,
         inspector_width=304,
+        accent_color="#f43f5e",
+        atmosphere="stage",
+        tagline="Motion Stage",
         tool_groups=(GRP_VEC_SELECT, GRP_SHAPES, GRP_TEXT, GRP_NAV),
     ),
     WorkspaceMode(
@@ -300,6 +321,9 @@ WORKSPACE_MODES: list[WorkspaceMode] = [
         show_layers_drawer=False,
         show_rulers=False,
         inspector_width=304,
+        accent_color="#0ea5e9",
+        atmosphere="cinema",
+        tagline="Cinema Edit",
         tool_groups=(),
     ),
     WorkspaceMode(
@@ -315,6 +339,9 @@ WORKSPACE_MODES: list[WorkspaceMode] = [
         show_layers_drawer=False,
         show_rulers=False,
         inspector_width=304,
+        accent_color="#22c55e",
+        atmosphere="studio",
+        tagline="Delivery",
         tool_groups=(),
     ),
 ]

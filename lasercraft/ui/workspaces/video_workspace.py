@@ -646,7 +646,14 @@ class VideoWorkspace(QWidget):
         self._sync_inspector()
 
     def _build_tool_strip(self) -> QWidget:
-        strip = QWidget(self)
+        class _AccentStrip(QWidget):
+            def paintEvent(self_s, ev):
+                super().paintEvent(ev)
+                p = QPainter(self_s)
+                p.fillRect(QRectF(0, 0, float(self_s.width()), 2.0), QColor("#0ea5e9"))
+                p.end()
+
+        strip = _AccentStrip(self)
         strip.setObjectName("ToolRailSurface")
         strip.setFixedWidth(44)
         lay = QVBoxLayout(strip)

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QRectF, Qt, pyqtSignal
+from PyQt6.QtGui import QColor, QLinearGradient, QPainter
 from PyQt6.QtWidgets import (
     QHBoxLayout,
     QMenu,
@@ -12,8 +13,38 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from . import animations, icons, preferences
+from . import animations, icons, preferences, theme
 from .widgets.common import SearchField, tool_button
+
+
+class _AccentHeaderBar(QWidget):
+    """Refined inspector header with a subtle 2px workspace-signature top accent stripe."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("InspectorHeader")
+        self._accent: str | None = None
+
+    def set_accent(self, hex_color: str | None) -> None:
+        self._accent = hex_color
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        pal = theme.current()
+        acc = QColor(self._accent or pal.accent)
+        p = QPainter(self)
+        w = float(self.width())
+        grad = QLinearGradient(0.0, 0.0, w, 0.0)
+        c1 = QColor(acc)
+        c1.setAlpha(200 if pal.dark else 185)
+        c2 = QColor(acc)
+        c2.setAlpha(25)
+        grad.setColorAt(0.0, c1)
+        grad.setColorAt(0.75, c2)
+        grad.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), 0))
+        p.fillRect(QRectF(0.0, 0.0, w, 2.0), grad)
+        p.end()
 
 
 class StudioInspector(QWidget):
@@ -65,12 +96,11 @@ class StudioInspector(QWidget):
         tlay.setContentsMargins(0, 0, 0, 0)
         tlay.setSpacing(0)
 
-        # Clean, uncluttered tab header (shows only 2-3 contextual tabs + quiet overflow/collapse)
-        hdr = QWidget()
-        hdr.setObjectName("InspectorHeader")
-        hdr.setFixedHeight(34)
-        hlay = QHBoxLayout(hdr)
-        hlay.setContentsMargins(8, 0, 6, 0)
+        # Clean, uncluttered tab header with subtle workspace-signature accent stripe
+        self._hdr = _AccentHeaderBar()
+        self._hdr.setFixedHeight(35)
+        hlay = QHBoxLayout(self._hdr)
+        hlay.setContentsMargins(8, 2, 6, 0)
         hlay.setSpacing(2)
 
         nav_items = [(pid, self.PANEL_META[pid][0], "") for pid in self._panel_order if pid in self.PANEL_META]
@@ -87,7 +117,7 @@ class StudioInspector(QWidget):
         self.btn_collapse = tool_button("panel_right", "Hide Side Panel (Ctrl+\\)", self.collapseRequested.emit, size=14)
         self.btn_collapse.setFixedSize(24, 24)
         hlay.addWidget(self.btn_collapse)
-        tlay.addWidget(hdr)
+        tlay.addWidget(self._hdr)
 
         # Collapsible property search strip (revealed on demand from ··· menu)
         self.search_bar = QWidget()
@@ -146,6 +176,9 @@ class StudioInspector(QWidget):
         self.set_visible_panels(["properties", "adjustments"])
         self.set_active_panel("properties", animate=False)
         self.set_active_bottom("layers", animate=False)
+
+    def set_workspace_accent(self, accent_hex: str | None) -> None:
+        self._hdr.set_accent(accent_hex)
 
     def _on_splitter_moved(self, _pos: int, _index: int) -> None:
         if not self._layers_collapsed:

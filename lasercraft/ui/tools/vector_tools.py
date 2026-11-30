@@ -1049,8 +1049,8 @@ class EllipseTool(_DragShapeTool):
     id = "vec_ellipse"
     name = "Circle / Ellipse"
     icon_name = "ellipse"
-    shortcut = "O"
-    tooltip = "Draw an ellipse or circle (O, Shift=Circle)"
+    shortcut = "E"
+    tooltip = "Draw an ellipse or circle (E, Shift=Circle)"
 
     def _build_shape(self, p0: QPointF, p1: QPointF, shift: bool) -> Shape:
         dx, dy = p1.x() - p0.x(), p1.y() - p0.y()

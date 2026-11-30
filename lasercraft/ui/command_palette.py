@@ -1,4 +1,4 @@
-"""Command Palette (Ctrl+K) — Fast keyboard-driven search across tools, actions, themes & workflows."""
+"""Command Search Palette (Ctrl+Shift+P / Ctrl+K) — Fast cross-workspace launcher with shortcuts & descriptions."""
 
 from __future__ import annotations
 
@@ -30,17 +30,18 @@ class CommandItem:
     action: Callable[[], None]
     shortcut: str = ""
     keywords: str = ""
+    description: str = ""
 
 
 class CommandPaletteDialog(QDialog):
-    """Sleek centered command launcher inspired by Linear / Figma / modern IDEs."""
+    """Sleek centered command launcher inspired by Linear / Figma / VS Code."""
 
     def __init__(self, commands: list[CommandItem], parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Popup)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setFixedWidth(560)
-        self.setMaximumHeight(460)
+        self.setFixedWidth(600)
+        self.setMaximumHeight(490)
         self._commands = commands
         self._filtered: list[CommandItem] = []
         self._executed: bool = False
@@ -64,7 +65,7 @@ class CommandPaletteDialog(QDialog):
 
         self.input = QLineEdit()
         self.input.setObjectName("CommandPaletteInput")
-        self.input.setPlaceholderText("Type a command, tool, workflow, workspace, or theme...")
+        self.input.setPlaceholderText("Search commands, tools, workspaces, shortcuts, or themes...")
         self.input.textChanged.connect(self._filter)
         self.input.returnPressed.connect(self._execute_current)
         top.addWidget(self.input, 1)
@@ -78,8 +79,8 @@ class CommandPaletteDialog(QDialog):
         self.list_w = QListWidget()
         self.list_w.setIconSize(QSize(16, 16))
         self.list_w.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.list_w.setMinimumHeight(280)
-        self.list_w.setMaximumHeight(340)
+        self.list_w.setMinimumHeight(300)
+        self.list_w.setMaximumHeight(365)
         self.list_w.itemClicked.connect(lambda _it: self._execute_current())
         lay.addWidget(self.list_w, 1)
 
@@ -114,7 +115,9 @@ class CommandPaletteDialog(QDialog):
             title_l = cmd.title.lower()
             cat_l = cmd.category.lower()
             kw_l = cmd.keywords.lower()
-            hay = f"{title_l} {cat_l} {kw_l}"
+            desc_l = cmd.description.lower()
+            sc_l = cmd.shortcut.lower()
+            hay = f"{title_l} {cat_l} {desc_l} {kw_l} {sc_l}"
             if not all(tok in hay for tok in tokens):
                 continue
             if title_l.startswith(q):
@@ -123,14 +126,17 @@ class CommandPaletteDialog(QDialog):
                 scored.append((1, cmd))
             elif all(tok in title_l for tok in tokens):
                 scored.append((2, cmd))
-            else:
+            elif q in cat_l or q in sc_l:
                 scored.append((3, cmd))
+            else:
+                scored.append((4, cmd))
 
         scored.sort(key=lambda pair: pair[0])
-        for _score, cmd in scored[:40]:
+        for _score, cmd in scored[:48]:
             self._filtered.append(cmd)
+            has_desc = bool(cmd.description)
             it = QListWidgetItem()
-            it.setSizeHint(QSize(0, 36))
+            it.setSizeHint(QSize(0, 44 if has_desc else 36))
             self.list_w.addItem(it)
 
             row_w = QWidget()
@@ -146,19 +152,29 @@ class CommandPaletteDialog(QDialog):
             cat.setObjectName("Badge")
             rlay.addWidget(cat)
 
+            txt_col = QVBoxLayout()
+            txt_col.setContentsMargins(0, 0, 0, 0)
+            txt_col.setSpacing(0)
             lbl = QLabel(cmd.title)
-            rlay.addWidget(lbl, 1)
+            txt_col.addWidget(lbl)
+            if has_desc:
+                short_desc = cmd.description if len(cmd.description) <= 68 else f"{cmd.description[:65].rstrip()}…"
+                dlbl = QLabel(short_desc)
+                dlbl.setObjectName("Hint")
+                txt_col.addWidget(dlbl)
+            rlay.addLayout(txt_col, 1)
 
             if cmd.shortcut:
                 sc = QLabel(cmd.shortcut)
                 sc.setObjectName("KbdBadge")
-                rlay.addWidget(sc)
+                rlay.addWidget(sc, 0, Qt.AlignmentFlag.AlignVCenter)
 
             self.list_w.setItemWidget(it, row_w)
 
         if self._filtered:
             self.list_w.setCurrentRow(0)
-            self.lbl_count.setText(f"{len(self._filtered)} commands")
+            n = len(self._filtered)
+            self.lbl_count.setText(f"{n} command" if n == 1 else f"{n} commands")
         else:
             self.lbl_count.setText("No matching commands")
 
