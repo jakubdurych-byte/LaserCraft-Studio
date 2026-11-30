@@ -1951,6 +1951,27 @@ QFrame#ToolFlyout {{
     border: 1px solid {p.border_strong};
     border-radius: {r_lg}px;
 }}
+QFrame#ToolPreviewCard {{
+    background: {p.panel};
+    border: 1px solid {p.border_strong};
+    border-radius: {r_lg + 2}px;
+}}
+QLabel#PreviewTitle {{
+    font-family: {hfamily};
+    color: {p.text};
+    font-size: {fpx + 1}px;
+    font-weight: 700;
+}}
+QLabel#PreviewDesc {{
+    color: {p.text_dim};
+    font-size: {max(10, fpx - 1)}px;
+}}
+QLabel#RailMicroTag {{
+    color: {p.text_faint};
+    font-size: {max(8, fpx - 4)}px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+}}
 
 /* ==================== Unified Right Inspector Drawer ==================== */
 QWidget#InspectorPane {{

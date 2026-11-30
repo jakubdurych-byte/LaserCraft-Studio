@@ -6,7 +6,7 @@ import os
 from typing import Any
 
 import numpy as np
-from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QMouseEvent, QPainter, QPen, QPixmap, QPolygonF
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -38,6 +38,7 @@ from lasercraft.motion import (
     render_motion_frame,
 )
 from lasercraft.ui import icons, theme
+from lasercraft.ui.tool_preview import get_tool_preview, preview_manager
 from lasercraft.ui.widgets.common import (
     CollapsibleSection,
     button,
@@ -45,6 +46,7 @@ from lasercraft.ui.widgets.common import (
     hbox,
     hint,
     section_title,
+    separator,
     tool_button,
     vdivider,
 )
@@ -297,6 +299,7 @@ class MotionWorkspace(QWidget):
 
     exported = pyqtSignal(str)
     sendToVideoRequested = pyqtSignal(str)  # emitted with rendered clip path if sent to video
+    editCanvasRequested = pyqtSignal()
 
     def __init__(self, tasks: TaskManager | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -308,13 +311,18 @@ class MotionWorkspace(QWidget):
         self._playing: bool = False
         self._syncing: bool = False
         self._prop_widgets: dict[str, tuple[QDoubleSpinBox, QToolButton]] = {}
+        self.tool_buttons: dict[str, QToolButton] = {}
 
         self._play_timer = QTimer(self)
         self._play_timer.timeout.connect(self._on_tick)
 
-        root = QVBoxLayout(self)
+        root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
+
+        # Compact Left Motion Tool Strip (unified 44px rail with interactive hover previews)
+        self.tool_strip = self._build_tool_strip()
+        root.addWidget(self.tool_strip)
 
         vsplit = QSplitter(Qt.Orientation.Vertical)
         vsplit.setHandleWidth(2)
@@ -372,7 +380,7 @@ class MotionWorkspace(QWidget):
 
         self.chk_path = QCheckBox("Path")
         self.chk_path.setChecked(True)
-        self.chk_path.toggled.connect(lambda on: (setattr(self.viewport, "show_motion_path", on), self.render_preview()))
+        self.chk_path.toggled.connect(self._on_path_toggled)
         tbl.addWidget(self.chk_path)
 
         tbl.addStretch(1)
@@ -499,6 +507,71 @@ class MotionWorkspace(QWidget):
         vsplit.setStretchFactor(1, 2)
         vsplit.setSizes([470, 220])
         root.addWidget(vsplit, 1)
+
+    def _build_tool_strip(self) -> QWidget:
+        strip = QWidget(self)
+        strip.setObjectName("ToolRailSurface")
+        strip.setFixedWidth(44)
+        lay = QVBoxLayout(strip)
+        lay.setContentsMargins(5, 8, 5, 8)
+        lay.setSpacing(4)
+
+        pmgr = preview_manager()
+
+        def _add_btn(spec_id: str, on_click, *, checkable: bool = False, checked: bool = False) -> QToolButton:
+            spec = get_tool_preview(spec_id)
+            b = QToolButton(strip)
+            b.setIcon(icons.icon(spec.icon))
+            b.setIconSize(QSize(17, 17))
+            b.setFixedSize(32, 32)
+            b.setCheckable(checkable)
+            b.setChecked(checked)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(on_click)
+            pmgr.attach(b, spec)
+            lay.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
+            self.tool_buttons[spec_id] = b
+            return b
+
+        _add_btn("motion:select", lambda _=False: self.tool_buttons["motion:select"].setChecked(True), checkable=True, checked=True)
+        _add_btn("motion:keyframe", lambda _=False: self.keyframe_transform_now())
+        _add_btn("motion:path", self._toggle_motion_path_from_rail, checkable=True, checked=True)
+        _add_btn("motion:preset", self._open_preset_menu)
+        lay.addSpacing(3)
+        lay.addWidget(separator())
+        lay.addSpacing(3)
+        _add_btn("motion:edit_canvas", lambda _=False: self.editCanvasRequested.emit())
+        lay.addStretch(1)
+        return strip
+
+    def _on_path_toggled(self, on: bool) -> None:
+        self.viewport.show_motion_path = bool(on)
+        btn = self.tool_buttons.get("motion:path")
+        if btn is not None and btn.isChecked() != bool(on):
+            btn.blockSignals(True)
+            btn.setChecked(bool(on))
+            btn.blockSignals(False)
+        self.render_preview()
+
+    def _toggle_motion_path_from_rail(self, on: bool) -> None:
+        self.chk_path.setChecked(bool(on))
+
+    def _open_preset_menu(self) -> None:
+        menu = QMenu(self)
+        for label, key in [
+            ("Fade In (1.0s)", "fade_in"),
+            ("Pop Scale Bounce (0.9s)", "pop_scale"),
+            ("Slide In Left (0.8s)", "slide_left"),
+            ("Spin 360° (1.5s)", "spin_360"),
+            ("Float Pulse Loop (2.0s)", "float_pulse"),
+            ("Typewriter Text Reveal (1.5s)", "typewriter"),
+        ]:
+            menu.addAction(icons.icon("sparkle"), label, lambda k=key: self._apply_preset(k))
+        btn = self.tool_buttons.get("motion:preset")
+        if btn is not None:
+            menu.exec(btn.mapToGlobal(btn.rect().topRight()))
+        else:
+            menu.exec(self.cursor().pos())
 
     # ------------------------------------------------------------------
     # Document Binding & Persistence

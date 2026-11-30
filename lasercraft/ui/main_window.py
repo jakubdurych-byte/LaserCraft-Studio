@@ -77,6 +77,7 @@ from lasercraft.ui.tools.raster_tools import (
     HealingBrushTool,
     LassoSelectTool,
     MagicWandTool,
+    MeasureTool,
     MoveLayerTool,
     ObjectEraserTool,
     ObjectSelectTool,
@@ -334,6 +335,7 @@ class LaserCraftWindow(QMainWindow):
         # Left Grouped Tool Rail
         self.tool_rail = StudioToolRail()
         self.tool_rail.toolSelected.connect(self.select_tool)
+        self.tool_rail.actionTriggered.connect(self._on_toolbar_action)
         self.tool_rail.customizeRequested.connect(self.open_toolbar_editor)
         ed_root.addWidget(self.tool_rail)
 
@@ -386,6 +388,7 @@ class LaserCraftWindow(QMainWindow):
         self.photo_panel = PhotoPanel(self.canvas)
         self.photo_panel.toolRequested.connect(self.select_tool)
         self.photo_panel.batchRequested.connect(lambda: self.switch_workspace("batch"))
+        self.photo_panel.chk_compare.toggled.connect(lambda on: self.tool_rail.set_action_checked("act:compare", on))
         self.properties_panel = PropertiesPanel(self.canvas)
         self.properties_panel.actionRequested.connect(self._on_canvas_quick_action)
         self.adjustments_panel = AdjustmentsPanel()
@@ -435,6 +438,7 @@ class LaserCraftWindow(QMainWindow):
         # Page 4: After Effects-inspired Motion Graphics Workspace
         self.motion_workspace = MotionWorkspace(self.tasks)
         self.motion_workspace.exported.connect(lambda p: self.toasts.show_toast("Animation Exported", os.path.basename(p), "success"))
+        self.motion_workspace.editCanvasRequested.connect(lambda: self.switch_workspace("vector"))
         self.main_stack.addWidget(self.motion_workspace)
 
         # Page 5: DaVinci Resolve-inspired Video Editing Workspace
@@ -478,7 +482,7 @@ class LaserCraftWindow(QMainWindow):
             CropTool, PerspectiveCropTool, StraightenTool, EyedropperTool,
             PenTool, FreehandTool, LineTool, RectTool, RoundedRectTool, EllipseTool, PolygonTool, StarTool,
             TextTool, VerticalTextTool, TextOnPathTool,
-            TraceTool,
+            TraceTool, MeasureTool,
         ]
         self._tool_act_group = QActionGroup(self)
         self._tool_act_group.setExclusive(True)
@@ -507,7 +511,7 @@ class LaserCraftWindow(QMainWindow):
 
         self.tool_rail.set_catalog(self._tool_catalog)
         self._rebuild_toolbar()
-        self.select_tool("vec_select")
+        self.select_tool("vec_select", record_recent=False)
 
     def _rebuild_toolbar(
         self,
@@ -935,11 +939,8 @@ class LaserCraftWindow(QMainWindow):
         spec = MODE_BY_ID.get(canonical_mode, MODE_BY_ID["raster"])
         cur_preset, cfg = preferences.resolve_workspace_preset(self.prefs_mgr.prefs.workspace_preset)
 
-        # Workspace-specific grouped tool rail
-        if spec.tool_groups:
-            self.tool_rail.set_groups(spec.tool_groups)
-        else:
-            self.tool_rail.set_groups(None)
+        # Workspace-specific grouped tool rail (honoring per-workspace customizations & hidden tools)
+        self.tool_rail.set_workspace_mode(canonical_mode, spec.tool_groups or None)
 
         # Contextual inspector panels for the active mode / sub-workflow
         if wid == "cutout":
@@ -986,10 +987,11 @@ class LaserCraftWindow(QMainWindow):
         elif wid == "vector" and self.canvas._tool and self.canvas._tool.group != "vector":
             desired_tool = "vec_select"
         if desired_tool in self._tools:
-            self.select_tool(desired_tool)
+            self.select_tool(desired_tool, record_recent=False)
 
         if canonical_mode == "photo":
             self.photo_panel.refresh()
+            self.tool_rail.set_action_checked("act:compare", self.photo_panel.chk_compare.isChecked())
         elif canonical_mode == "laser":
             self.laser_panel.ops_widget.refresh()
         elif canonical_mode != "photo" and self.photo_panel.chk_compare.isChecked():
@@ -1136,7 +1138,7 @@ class LaserCraftWindow(QMainWindow):
         self.apply_workspace_preset("standard")
         self.toasts.show_toast("Layout Restored", "Default Standard layout restored.", "info")
 
-    def select_tool(self, tool_id: str) -> None:
+    def select_tool(self, tool_id: str, *, record_recent: bool = True) -> None:
         tool = self._tools.get(tool_id)
         if not tool:
             return
@@ -1144,6 +1146,8 @@ class LaserCraftWindow(QMainWindow):
             self._tool_actions[tool_id].setChecked(True)
         self._mode_last_tool[self._active_mode] = tool_id
         self.tool_rail.set_active_tool(tool_id)
+        if record_recent:
+            self.tool_rail.record_recent_tool(tool_id)
         self.canvas.set_tool(tool)
         self.lbl_tool_name.setText(tool.name)
         while self.options_host_layout.count():
@@ -1304,8 +1308,26 @@ class LaserCraftWindow(QMainWindow):
         else:
             self._apply_all_preferences(animate_theme=False)
 
+    def _workspace_default_toolbar_tokens(self) -> dict[str, list[str]]:
+        out: dict[str, list[str]] = {}
+        for mode in WORKSPACE_MODES:
+            if mode.page_kind != "canvas" or not mode.tool_groups:
+                continue
+            toks: list[str] = []
+            for grp in mode.tool_groups:
+                if grp.get("separator"):
+                    toks.append("---")
+                else:
+                    tools = grp.get("tools") or []
+                    if tools:
+                        toks.append(str(tools[0]))
+            out[mode.id] = toks
+        return out
+
     def open_toolbar_editor(self) -> None:
         p = self.prefs_mgr.prefs
+        ws_defaults = self._workspace_default_toolbar_tokens()
+        cur_ws = self._active_mode if self._active_mode in ws_defaults else None
         dlg = ToolbarEditorDialog(
             self._tool_catalog,
             p.toolbar_items,
@@ -1314,16 +1336,33 @@ class LaserCraftWindow(QMainWindow):
             p.toolbar_button_size,
             on_live_apply=self._rebuild_toolbar,
             parent=self,
+            workspace_mode=cur_ws,
+            workspace_defaults=ws_defaults,
+            workspace_custom=dict(p.workspace_toolbars or {}),
+            favorite_tools=list(p.favorite_tools or []),
+            show_previews=getattr(p, "show_tool_previews", True),
+            show_recents=getattr(p, "show_recent_tools", True),
         )
         if dlg.exec():
-            items, mode, ic_sz, btn_sz = dlg.values()
-            p.toolbar_items = items
-            p.toolbar_display_mode = mode
-            p.toolbar_icon_size = ic_sz
-            p.toolbar_button_size = btn_sz
+            ext = dlg.extended_values()
+            p.toolbar_items = ext["global_items"]
+            p.workspace_toolbars = ext["workspace_toolbars"]
+            p.favorite_tools = ext["favorite_tools"]
+            p.show_tool_previews = ext["show_tool_previews"]
+            p.show_recent_tools = ext["show_recent_tools"]
+            p.toolbar_display_mode = ext["display_mode"]
+            p.toolbar_icon_size = ext["icon_size"]
+            p.toolbar_button_size = ext["button_size"]
+            # Clear hidden-tool overrides for any workspace explicitly edited/reset via dialog
+            if ext["scope"] != "global" and ext["scope"] in (p.workspace_hidden_tools or {}):
+                ws_hidden = dict(p.workspace_hidden_tools)
+                ws_hidden.pop(ext["scope"], None)
+                p.workspace_hidden_tools = ws_hidden
             self.prefs_mgr.save(emit=False)
             self._rebuild_toolbar()
             self.toasts.show_toast("Toolbar Updated", "Custom toolbar layout saved.", "success")
+        else:
+            self._rebuild_toolbar()
 
     def preferences_dialog(self, section: int = 0) -> None:
         dlg = StudioPreferencesDialog(
@@ -1622,6 +1661,53 @@ class LaserCraftWindow(QMainWindow):
             self.select_tool("crop")
         elif action == "select_rect_tool":
             self.select_tool("vec_rect")
+
+    def _on_toolbar_action(self, act_id: str) -> None:
+        """Execute contextual workspace quick-action buttons from the left tool rail."""
+        if act_id == "act:cutout":
+            self.switch_workspace("cutout")
+        elif act_id == "act:adjust":
+            self._set_inspector_visible(True)
+            if self._active_mode == "photo":
+                self.inspector.set_active_panel("photo", animate=True)
+                self.photo_panel.refresh()
+            else:
+                self._focus_inspector_panel("adjustments")
+        elif act_id == "act:compare":
+            self.photo_panel.chk_compare.setChecked(not self.photo_panel.chk_compare.isChecked())
+            self.tool_rail.set_action_checked("act:compare", self.photo_panel.chk_compare.isChecked())
+        elif act_id == "act:fill_stroke":
+            self._set_inspector_visible(True)
+            self.inspector.set_active_panel("properties", animate=True)
+            self.properties_panel.refresh()
+        elif act_id in ("act:trace_bw", "act:trace_color", "act:trace_center", "act:trace_preview"):
+            self._set_inspector_visible(True)
+            self.inspector.set_active_panel("trace", animate=True)
+            mode_map = {
+                "act:trace_bw": "silhouette",
+                "act:trace_color": "multicolor",
+                "act:trace_center": "centerline",
+            }
+            target_mode = mode_map.get(act_id)
+            if target_mode:
+                idx = self.trace_panel.cmb_mode.findData(target_mode)
+                if idx >= 0:
+                    self.trace_panel.cmb_mode.setCurrentIndex(idx)
+            self.trace_panel._preview_trace()
+        elif act_id == "act:laser_import":
+            self.import_image_as_layer()
+        elif act_id == "act:laser_ops":
+            self._set_inspector_visible(True)
+            self.inspector.set_active_panel("laser", animate=True)
+            self.laser_panel.ops_widget.refresh()
+        elif act_id == "act:laser_opt":
+            self._set_inspector_visible(True)
+            self.inspector.set_active_panel("laser", animate=True)
+            self.laser_panel._run_optimize()
+        elif act_id == "act:laser_check":
+            self._set_inspector_visible(True)
+            self.inspector.set_active_panel("laser", animate=True)
+            self.laser_panel._run_validate()
 
     # ------------------------------------------------------------------
     # File Operations & Sample Artwork

@@ -1806,3 +1806,100 @@ class RotateCanvasTool(CanvasTool):
         lay.addWidget(b_rst)
         lay.addStretch(1)
         return w
+
+
+class MeasureTool(CanvasTool):
+    """Precision caliper tool measuring exact pixel, millimeter (at doc DPI), and angle between two points."""
+
+    id = "measure"
+    name = "Measure"
+    icon_name = "measure"
+    shortcut = ""
+    group = "general"
+    tooltip = "Drag between two points to measure exact distance in px, mm, and angle"
+
+    def __init__(self, canvas) -> None:
+        super().__init__(canvas)
+        self._p0: QPointF | None = None
+        self._p1: QPointF | None = None
+        self._dragging = False
+
+    def cursor(self):
+        return Qt.CursorShape.CrossCursor
+
+    def deactivate(self) -> None:
+        self._dragging = False
+        self._p0 = self._p1 = None
+
+    def mouse_press(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if event.button() == Qt.MouseButton.LeftButton and self.canvas.doc:
+            self._p0 = doc_pt
+            self._p1 = doc_pt
+            self._dragging = True
+            self.canvas.update()
+            return True
+        return False
+
+    def mouse_move(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if self._dragging and self._p0 is not None and self.canvas.doc:
+            if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                dx = doc_pt.x() - self._p0.x()
+                dy = doc_pt.y() - self._p0.y()
+                ang = round(math.degrees(math.atan2(dy, dx)) / 45.0) * 45.0
+                dist = math.hypot(dx, dy)
+                self._p1 = QPointF(self._p0.x() + dist * math.cos(math.radians(ang)), self._p0.y() + dist * math.sin(math.radians(ang)))
+            else:
+                self._p1 = doc_pt
+            self._emit_measurement()
+            self.canvas.update()
+            return True
+        return False
+
+    def mouse_release(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if self._dragging:
+            self._dragging = False
+            self._emit_measurement()
+            self.canvas.update()
+            return True
+        return False
+
+    def _emit_measurement(self) -> None:
+        if self._p0 is None or self._p1 is None or not self.canvas.doc:
+            return
+        dx = self._p1.x() - self._p0.x()
+        dy = self._p1.y() - self._p0.y()
+        dist_px = math.hypot(dx, dy)
+        dpi = max(1.0, float(self.canvas.doc.dpi))
+        dist_mm = dist_px * 25.4 / dpi
+        ang = math.degrees(math.atan2(-dy, dx))
+        if abs(ang) < 1e-6:
+            ang = 0.0
+        self.statusMessage.emit(f"Measure: {dist_px:.1f} px  ({dist_mm:.2f} mm @ {dpi:.0f} DPI)  ·  ΔX {dx:+.1f}, ΔY {dy:+.1f}  ·  {ang:.1f}°")
+
+    def paint_overlay(self, painter: QPainter) -> None:
+        if self._p0 is None or self._p1 is None or not self.canvas.doc:
+            return
+        w0 = self.canvas.doc_to_widget(self._p0)
+        w1 = self.canvas.doc_to_widget(self._p1)
+        pal = theme.current()
+        painter.setPen(QPen(QColor(pal.accent), 2.0))
+        painter.drawLine(w0, w1)
+        for pt in (w0, w1):
+            painter.setBrush(QColor(pal.panel))
+            painter.drawEllipse(pt, 4.0, 4.0)
+        dx = self._p1.x() - self._p0.x()
+        dy = self._p1.y() - self._p0.y()
+        dist_px = math.hypot(dx, dy)
+        if dist_px >= 2.0:
+            dpi = max(1.0, float(self.canvas.doc.dpi))
+            dist_mm = dist_px * 25.4 / dpi
+            mid = QPointF((w0.x() + w1.x()) * 0.5, (w0.y() + w1.y()) * 0.5 - 16)
+            tag = f"{dist_px:.0f} px · {dist_mm:.1f} mm"
+            rect = QRectF(mid.x() - 62, mid.y() - 10, 124, 20)
+            bg = QColor(pal.panel)
+            bg.setAlpha(225)
+            painter.setBrush(bg)
+            painter.setPen(QPen(QColor(pal.accent), 1.0))
+            painter.drawRoundedRect(rect, 5, 5)
+            painter.setPen(QColor(pal.text))
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, tag)

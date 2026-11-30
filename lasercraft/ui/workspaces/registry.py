@@ -29,27 +29,45 @@ class WorkspaceMode:
 # Photoshop-Style Grouped Tool Definitions (Reusable across modes)
 # ----------------------------------------------------------------------------
 GRP_VEC_SELECT = {"id": "grp_vec_select", "label": "Select", "tools": ["vec_select", "vec_node"]}
+GRP_SELECT_MOVE = {"id": "grp_vec_select", "label": "Move & Select", "tools": ["vec_select", "move_layer"]}
+GRP_VEC_SELECT_ONLY = {"id": "grp_vec_select", "label": "Select", "tools": ["vec_select"]}
+GRP_VEC_NODE = {"id": "grp_vec_node", "label": "Node Editor", "tools": ["vec_node"]}
+GRP_MARQUEE = {
+    "id": "grp_marquee",
+    "label": "Marquee Selection",
+    "tools": ["select_rect", "select_ellipse", "select_object"],
+}
+GRP_LASSO = {
+    "id": "grp_lasso",
+    "label": "Lasso & Magic Wand",
+    "tools": ["select_lasso", "select_polygon", "select_wand", "select_color", "select_brush"],
+}
 GRP_SELECTION = {
     "id": "grp_selection",
     "label": "Selection",
     "tools": [
-        "move_layer",
-        "select_object",
         "select_rect",
-        "select_ellipse",
         "select_lasso",
-        "select_polygon",
         "select_wand",
+        "select_object",
         "select_color",
+        "select_ellipse",
+        "select_polygon",
         "select_brush",
     ],
 }
 GRP_CROP = {"id": "grp_crop", "label": "Crop", "tools": ["crop", "perspective_crop", "straighten"]}
+GRP_CROP_PHOTO = {"id": "grp_crop", "label": "Crop", "tools": ["crop", "perspective_crop"]}
+GRP_STRAIGHTEN = {"id": "grp_straighten", "label": "Straighten", "tools": ["straighten"]}
 GRP_BRUSH = {"id": "grp_brush", "label": "Brush", "tools": ["brush", "pencil", "airbrush"]}
+GRP_BRUSH_PHOTO = {"id": "grp_brush", "label": "Brush", "tools": ["brush", "airbrush"]}
 GRP_ERASER = {"id": "grp_eraser", "label": "Eraser", "tools": ["eraser", "bg_eraser", "obj_eraser"]}
 GRP_RETOUCH = {"id": "grp_retouch", "label": "Retouch", "tools": ["spot_heal", "healing_brush", "clone_stamp"]}
+GRP_RETOUCH_PHOTO = {"id": "grp_retouch", "label": "Healing", "tools": ["spot_heal", "healing_brush"]}
+GRP_CLONE = {"id": "grp_clone", "label": "Clone Stamp", "tools": ["clone_stamp"]}
 GRP_EYEDROPPER = {"id": "grp_eyedropper", "label": "Color Picker", "tools": ["eyedropper"]}
 GRP_VECTOR = {"id": "grp_vector", "label": "Vector", "tools": ["vec_pen", "vec_freehand", "vec_node"]}
+GRP_VECTOR_PEN = {"id": "grp_vector", "label": "Pen & Path", "tools": ["vec_pen", "vec_freehand"]}
 GRP_SHAPES = {
     "id": "grp_shapes",
     "label": "Shapes",
@@ -57,13 +75,31 @@ GRP_SHAPES = {
 }
 GRP_TEXT = {"id": "grp_text", "label": "Text", "tools": ["vec_text", "vec_vtext", "vec_text_path"]}
 GRP_TRACE = {"id": "grp_trace", "label": "Trace", "tools": ["trace_tool"]}
+GRP_MEASURE = {"id": "grp_measure", "label": "Measure", "tools": ["measure"]}
+GRP_ZOOM = {"id": "grp_zoom", "label": "Zoom", "tools": ["zoom"]}
+GRP_HAND = {"id": "grp_hand", "label": "Hand", "tools": ["hand", "rotate_canvas"]}
 GRP_NAV = {"id": "grp_nav", "label": "Navigate", "tools": ["zoom", "hand", "rotate_canvas"]}
+
+# Contextual Workspace Quick Actions (execute real workspace tools/commands directly)
+ACT_CUTOUT = {"id": "act_cutout", "label": "Remove Background", "tools": ["act:cutout"]}
+ACT_ADJUST = {"id": "act_adjust", "label": "Adjustments", "tools": ["act:adjust"]}
+ACT_COMPARE = {"id": "act_compare", "label": "Before / After", "tools": ["act:compare"]}
+ACT_FILL_STROKE = {"id": "act_fill_stroke", "label": "Fill & Stroke", "tools": ["act:fill_stroke"]}
+ACT_TRACE_BW = {"id": "act_trace_bw", "label": "Threshold Trace", "tools": ["act:trace_bw"]}
+ACT_TRACE_COLOR = {"id": "act_trace_color", "label": "Color Trace", "tools": ["act:trace_color"]}
+ACT_TRACE_CENTER = {"id": "act_trace_center", "label": "Centerline Trace", "tools": ["act:trace_center"]}
+ACT_TRACE_PREVIEW = {"id": "act_trace_preview", "label": "Live Trace Preview", "tools": ["act:trace_preview"]}
+ACT_LASER_IMPORT = {"id": "act_laser_import", "label": "Import Artwork", "tools": ["act:laser_import"]}
+ACT_LASER_OPS = {"id": "act_laser_ops", "label": "Laser Operations", "tools": ["act:laser_ops"]}
+ACT_LASER_OPT = {"id": "act_laser_opt", "label": "Optimize Paths", "tools": ["act:laser_opt"]}
+ACT_LASER_CHECK = {"id": "act_laser_check", "label": "Check Geometry", "tools": ["act:laser_check"]}
 SEP = {"id": "sep", "separator": True}
 
 # Full unified Photoshop-style tool groups (used as default / all-tools reference)
 ALL_TOOL_GROUPS: list[dict[str, Any]] = [
-    GRP_VEC_SELECT,
-    GRP_SELECTION,
+    GRP_SELECT_MOVE,
+    GRP_MARQUEE,
+    GRP_LASSO,
     GRP_CROP,
     {"id": "sep_1", "separator": True},
     GRP_BRUSH,
@@ -76,7 +112,9 @@ ALL_TOOL_GROUPS: list[dict[str, Any]] = [
     GRP_TEXT,
     {"id": "sep_3", "separator": True},
     GRP_TRACE,
-    GRP_NAV,
+    GRP_MEASURE,
+    GRP_ZOOM,
+    GRP_HAND,
 ]
 
 
@@ -98,11 +136,18 @@ WORKSPACE_MODES: list[WorkspaceMode] = [
         show_rulers=False,
         inspector_width=318,
         tool_groups=(
-            GRP_CROP,
-            GRP_RETOUCH,
+            GRP_CROP_PHOTO,
+            GRP_STRAIGHTEN,
+            GRP_RETOUCH_PHOTO,
+            GRP_CLONE,
+            GRP_BRUSH_PHOTO,
             GRP_EYEDROPPER,
             {"id": "sep_p1", "separator": True},
-            GRP_NAV,
+            ACT_ADJUST,
+            ACT_COMPARE,
+            {"id": "sep_p2", "separator": True},
+            GRP_ZOOM,
+            GRP_HAND,
         ),
     ),
     WorkspaceMode(
@@ -119,17 +164,23 @@ WORKSPACE_MODES: list[WorkspaceMode] = [
         show_rulers=False,
         inspector_width=304,
         tool_groups=(
-            GRP_VEC_SELECT,
-            GRP_SELECTION,
+            GRP_SELECT_MOVE,
+            GRP_MARQUEE,
+            GRP_LASSO,
             GRP_CROP,
             {"id": "sep_r1", "separator": True},
             GRP_BRUSH,
             GRP_ERASER,
             GRP_RETOUCH,
-            GRP_EYEDROPPER,
             {"id": "sep_r2", "separator": True},
+            GRP_VECTOR,
+            GRP_SHAPES,
             GRP_TEXT,
-            GRP_NAV,
+            GRP_EYEDROPPER,
+            ACT_CUTOUT,
+            {"id": "sep_r3", "separator": True},
+            GRP_ZOOM,
+            GRP_HAND,
         ),
     ),
     WorkspaceMode(
@@ -146,13 +197,19 @@ WORKSPACE_MODES: list[WorkspaceMode] = [
         show_rulers=True,
         inspector_width=306,
         tool_groups=(
-            GRP_VEC_SELECT,
-            GRP_VECTOR,
+            GRP_VEC_SELECT_ONLY,
+            GRP_VEC_NODE,
+            GRP_VECTOR_PEN,
             GRP_SHAPES,
             GRP_TEXT,
             {"id": "sep_v1", "separator": True},
+            ACT_FILL_STROKE,
             GRP_EYEDROPPER,
-            GRP_NAV,
+            GRP_MEASURE,
+            GRP_TRACE,
+            {"id": "sep_v2", "separator": True},
+            GRP_ZOOM,
+            GRP_HAND,
         ),
     ),
     WorkspaceMode(
@@ -170,11 +227,18 @@ WORKSPACE_MODES: list[WorkspaceMode] = [
         inspector_width=312,
         tool_groups=(
             GRP_TRACE,
-            GRP_VEC_SELECT,
             GRP_SELECTION,
             GRP_CROP,
             {"id": "sep_t1", "separator": True},
-            GRP_NAV,
+            ACT_TRACE_BW,
+            ACT_TRACE_COLOR,
+            ACT_TRACE_CENTER,
+            ACT_TRACE_PREVIEW,
+            {"id": "sep_t2", "separator": True},
+            GRP_VEC_SELECT_ONLY,
+            GRP_VEC_NODE,
+            GRP_ZOOM,
+            GRP_HAND,
         ),
     ),
     WorkspaceMode(
@@ -191,13 +255,21 @@ WORKSPACE_MODES: list[WorkspaceMode] = [
         show_rulers=True,
         inspector_width=328,
         tool_groups=(
-            GRP_VEC_SELECT,
-            GRP_VECTOR,
+            GRP_SELECT_MOVE,
+            GRP_VEC_NODE,
             GRP_SHAPES,
+            GRP_VECTOR_PEN,
             GRP_TEXT,
             {"id": "sep_l1", "separator": True},
             GRP_TRACE,
-            GRP_NAV,
+            GRP_MEASURE,
+            ACT_LASER_IMPORT,
+            ACT_LASER_OPS,
+            ACT_LASER_OPT,
+            ACT_LASER_CHECK,
+            {"id": "sep_l2", "separator": True},
+            GRP_ZOOM,
+            GRP_HAND,
         ),
     ),
     WorkspaceMode(

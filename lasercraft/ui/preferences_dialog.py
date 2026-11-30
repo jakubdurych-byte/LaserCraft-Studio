@@ -271,7 +271,20 @@ class StudioPreferencesDialog(QDialog):
         # Collapsible Toolbar Customization
         adv_tb = CollapsibleSection("Toolbar Customization", False)
         w_grp, self.sw_grouped = switch_row("Group Tools into Flyouts", True, lambda v: self._set_pref("grouped_toolbar", v))
-        adv_tb.addWidget(w_grp)
+        w_prev, self.sw_tool_previews = switch_row(
+            "Interactive Hover Tool Previews",
+            True,
+            lambda v: self._set_pref("show_tool_previews", v),
+            "Show animated preview cards with shortcuts & tips after hovering over a tool.",
+        )
+        w_rec, self.sw_recent_tools = switch_row(
+            "Show Recently Used Tools",
+            True,
+            lambda v: self._set_pref("show_recent_tools", v),
+            "Keep your last few used tools accessible at the bottom of the tool rail.",
+        )
+        for w in (w_grp, w_prev, w_rec):
+            adv_tb.addWidget(w)
 
         self.seg_tb_mode = SegmentedControl([("Icons Only", "icons_only"), ("Icons & Labels", "icons_and_labels")], "icons_only")
         self.seg_tb_mode.valueChanged.connect(lambda v: self._set_pref("toolbar_display_mode", v))
@@ -446,6 +459,8 @@ class StudioPreferencesDialog(QDialog):
         self._refresh_custom_ws_list()
 
         self.sw_grouped.setChecked(p.grouped_toolbar)
+        self.sw_tool_previews.setChecked(getattr(p, "show_tool_previews", True))
+        self.sw_recent_tools.setChecked(getattr(p, "show_recent_tools", True))
         self.seg_tb_mode.setValue(p.toolbar_display_mode)
         self.sl_tb_icon.setValue(p.toolbar_icon_size)
         self.sl_tb_btn.setValue(p.toolbar_button_size)
@@ -591,10 +606,15 @@ class StudioPreferencesDialog(QDialog):
     def _reset_toolbar(self) -> None:
         p = preferences.current()
         p.toolbar_items = list(preferences.DEFAULT_TOOLBAR_ITEMS)
+        p.workspace_toolbars = {}
+        p.workspace_hidden_tools = {}
+        p.favorite_tools = []
         p.toolbar_display_mode = "icons_only"
         p.toolbar_icon_size = 17
         p.toolbar_button_size = 32
         p.grouped_toolbar = True
+        p.show_tool_previews = True
+        p.show_recent_tools = True
         preferences.manager().save(emit=True)
         self._load_values()
         if self._on_apply:

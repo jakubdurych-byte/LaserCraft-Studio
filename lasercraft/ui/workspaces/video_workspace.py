@@ -7,7 +7,7 @@ import tempfile
 from typing import Any
 
 import numpy as np
-from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QMouseEvent, QPainter, QPen, QPolygonF
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -36,6 +36,7 @@ from lasercraft.core.render import qimage_from_rgba
 from lasercraft.core.tasks import TaskManager
 from lasercraft.io.formats import SUPPORTED_INPUT_EXTENSIONS, ExportOptions, export_image
 from lasercraft.ui import icons, theme
+from lasercraft.ui.tool_preview import get_tool_preview, preview_manager
 from lasercraft.ui.widgets.common import (
     CollapsibleSection,
     ColorButton,
@@ -45,6 +46,7 @@ from lasercraft.ui.widgets.common import (
     hbox,
     hint,
     section_title,
+    separator,
     tool_button,
     vdivider,
 )
@@ -111,10 +113,11 @@ class VideoMonitor(QWidget):
 
 
 class VideoTimelineWidget(QWidget):
-    """Multi-track interactive timeline supporting scrubbing, clip selection, moving & right-edge trimming."""
+    """Multi-track interactive timeline supporting scrubbing, clip selection, moving, blade-splitting & right-edge trimming."""
 
     timeChanged = pyqtSignal(float)
     clipSelected = pyqtSignal(object)  # clip_id str or None
+    clipSplitRequested = pyqtSignal(str, float)  # (clip_id, split_time_s)
     projectModified = pyqtSignal()
 
     GUTTER_W = 132
@@ -128,12 +131,19 @@ class VideoTimelineWidget(QWidget):
         self._time: float = 0.0
         self._px_per_sec: float = 64.0
         self._selected_id: str | None = None
+        self._tool_mode: str = "select"  # "select" | "blade"
         self._drag_mode: str | None = None  # "scrub" | "move" | "trim_right"
         self._drag_clip_id: str | None = None
         self._drag_start_x: float = 0.0
         self._drag_orig_start: float = 0.0
         self._drag_orig_dur: float = 0.0
         self._clip_rects: list[tuple[QRectF, str, bool]] = []  # (rect, clip_id, is_audio)
+
+    def set_tool_mode(self, mode: str) -> None:
+        self._tool_mode = "blade" if mode == "blade" else "select"
+        self.setCursor(
+            Qt.CursorShape.SplitHCursor if self._tool_mode == "blade" else Qt.CursorShape.ArrowCursor
+        )
 
     def set_project(self, project: VideoProject, selected_id: str | None = None) -> None:
         self._project = project
@@ -177,6 +187,12 @@ class VideoTimelineWidget(QWidget):
         # Hit test clips (topmost first)
         for rect, cid, _is_audio in reversed(self._clip_rects):
             if rect.contains(pos):
+                if self._tool_mode == "blade":
+                    t_cut = self._time_for_x(pos.x())
+                    self._time = t_cut
+                    self.timeChanged.emit(t_cut)
+                    self.clipSplitRequested.emit(cid, t_cut)
+                    return
                 self._selected_id = cid
                 self.clipSelected.emit(cid)
                 clip = self._project.find_clip(cid)
@@ -397,13 +413,18 @@ class VideoWorkspace(QWidget):
         self._selected_clip_id: str | None = None
         self._playing: bool = False
         self._syncing: bool = False
+        self.tool_buttons: dict[str, QToolButton] = {}
 
         self._play_timer = QTimer(self)
         self._play_timer.timeout.connect(self._on_tick)
 
-        root = QVBoxLayout(self)
+        root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
+
+        # Compact Left Video Tool Strip (unified 44px rail with interactive hover previews)
+        self.tool_strip = self._build_tool_strip()
+        root.addWidget(self.tool_strip)
 
         vsplit = QSplitter(Qt.Orientation.Vertical)
         vsplit.setHandleWidth(2)
@@ -612,6 +633,7 @@ class VideoWorkspace(QWidget):
         self.timeline = VideoTimelineWidget()
         self.timeline.timeChanged.connect(self.set_time)
         self.timeline.clipSelected.connect(self.select_clip)
+        self.timeline.clipSplitRequested.connect(self._split_clip_at)
         self.timeline.projectModified.connect(self._on_timeline_modified)
         tl_scroll.setWidget(self.timeline)
         tll.addWidget(tl_scroll, 1)
@@ -622,6 +644,82 @@ class VideoWorkspace(QWidget):
         vsplit.setSizes([450, 230])
         root.addWidget(vsplit, 1)
         self._sync_inspector()
+
+    def _build_tool_strip(self) -> QWidget:
+        strip = QWidget(self)
+        strip.setObjectName("ToolRailSurface")
+        strip.setFixedWidth(44)
+        lay = QVBoxLayout(strip)
+        lay.setContentsMargins(5, 8, 5, 8)
+        lay.setSpacing(4)
+
+        pmgr = preview_manager()
+
+        def _add_btn(spec_id: str, on_click, *, checkable: bool = False, checked: bool = False) -> QToolButton:
+            spec = get_tool_preview(spec_id)
+            b = QToolButton(strip)
+            b.setIcon(icons.icon(spec.icon))
+            b.setIconSize(QSize(17, 17))
+            b.setFixedSize(32, 32)
+            b.setCheckable(checkable)
+            b.setChecked(checked)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(on_click)
+            pmgr.attach(b, spec)
+            lay.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
+            self.tool_buttons[spec_id] = b
+            return b
+
+        _add_btn("video:select", lambda _=False: self.set_edit_tool("select"), checkable=True, checked=True)
+        _add_btn("video:blade", lambda _=False: self.set_edit_tool("blade", split_now=True), checkable=True, checked=False)
+        lay.addSpacing(3)
+        lay.addWidget(separator())
+        lay.addSpacing(3)
+        _add_btn("video:import", lambda _=False: self.import_media_dialog())
+        _add_btn("video:title", lambda _=False: self.add_title_clip())
+        _add_btn("video:canvas", lambda _=False: self.import_active_canvas_graphic())
+        lay.addSpacing(3)
+        lay.addWidget(separator())
+        lay.addSpacing(3)
+        _add_btn("video:transition", lambda _=False: self._quick_focus_transition())
+        _add_btn("video:color", lambda _=False: self._quick_focus_section(self.sec_color))
+        _add_btn("video:audio", lambda _=False: self._quick_focus_section(self.sec_audio))
+        lay.addStretch(1)
+        return strip
+
+    def set_edit_tool(self, mode: str, *, split_now: bool = False) -> None:
+        is_blade = mode == "blade"
+        self.timeline.set_tool_mode("blade" if is_blade else "select")
+        b_sel = self.tool_buttons.get("video:select")
+        b_bld = self.tool_buttons.get("video:blade")
+        if b_sel is not None:
+            b_sel.setChecked(not is_blade)
+        if b_bld is not None:
+            b_bld.setChecked(is_blade)
+        if is_blade and split_now:
+            # If the playhead is currently inside the selected clip, split it immediately too
+            self.split_selected_clip()
+
+    def _split_clip_at(self, clip_id: str, t_sec: float) -> None:
+        res = self.project.split_clip(clip_id, t_sec)
+        if res is not None:
+            self._selected_clip_id = res[1].id
+            self._persist()
+            self.refresh_all()
+
+    def _quick_focus_transition(self) -> None:
+        clip = self.project.find_clip(self._selected_clip_id)
+        if isinstance(clip, VideoClip) and clip.transition_in == "none":
+            clip.transition_in = "fade"
+            clip.transition_out = "fade"
+            self._persist()
+            self._sync_inspector()
+            self.render_preview()
+        self._quick_focus_section(self.sec_vprops)
+
+    def _quick_focus_section(self, sec: CollapsibleSection) -> None:
+        if sec.isVisible():
+            sec.setExpanded(True)
 
     # ------------------------------------------------------------------
     # Document Binding & Persistence

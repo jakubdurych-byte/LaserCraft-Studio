@@ -54,6 +54,7 @@ DEFAULT_TOOLBAR_ITEMS: list[str] = [
     "vec_text_path",
     "---",
     "trace_tool",
+    "measure",
     "zoom",
     "hand",
     "rotate_canvas",
@@ -62,7 +63,7 @@ DEFAULT_TOOLBAR_ITEMS: list[str] = [
 # Photoshop-inspired grouped tool slots with expandable flyouts
 TOOL_GROUPS: list[dict[str, Any]] = [
     {"id": "grp_vec_select", "label": "Select", "tools": ["vec_select", "vec_node"]},
-    {"id": "grp_selection", "label": "Selection", "tools": ["move_layer", "select_object", "select_rect", "select_ellipse", "select_lasso", "select_polygon", "select_wand", "select_color", "select_brush"]},
+    {"id": "grp_selection", "label": "Selection", "tools": ["select_rect", "select_ellipse", "select_lasso", "select_polygon", "select_wand", "select_color", "select_object", "select_brush", "move_layer"]},
     {"id": "grp_crop", "label": "Crop", "tools": ["crop", "perspective_crop", "straighten"]},
     {"id": "sep_1", "separator": True},
     {"id": "grp_brush", "label": "Brush", "tools": ["brush", "pencil", "airbrush"]},
@@ -75,6 +76,7 @@ TOOL_GROUPS: list[dict[str, Any]] = [
     {"id": "grp_text", "label": "Text", "tools": ["vec_text", "vec_vtext", "vec_text_path"]},
     {"id": "sep_3", "separator": True},
     {"id": "grp_trace", "label": "Trace", "tools": ["trace_tool"]},
+    {"id": "grp_measure", "label": "Measure", "tools": ["measure"]},
     {"id": "grp_nav", "label": "Navigate", "tools": ["zoom", "hand", "rotate_canvas"]},
 ]
 
@@ -227,13 +229,19 @@ class StudioPreferences:
     show_home_tips: bool = False
     favorite_workflows: list[str] = field(default_factory=lambda: ["photo", "raster", "vector", "laser"])
 
-    # Toolbar Customization
+    # Toolbar Customization & Tool Discoverability
     toolbar_items: list[str] = field(default_factory=lambda: list(DEFAULT_TOOLBAR_ITEMS))
     toolbar_display_mode: str = "icons_only"  # icons_only | icons_and_labels
     toolbar_icon_size: int = 17  # 14..28
     toolbar_button_size: int = 32  # 26..48
     grouped_toolbar: bool = True
     tool_group_last_used: dict[str, str] = field(default_factory=dict)
+    show_tool_previews: bool = True
+    show_recent_tools: bool = True
+    favorite_tools: list[str] = field(default_factory=list)
+    recent_tools: list[str] = field(default_factory=list)
+    workspace_toolbars: dict[str, list[str]] = field(default_factory=dict)
+    workspace_hidden_tools: dict[str, list[str]] = field(default_factory=dict)
 
     # Canvas Defaults & Environment
     canvas_backdrop: str = "checker"  # checker | dark | gray | white
