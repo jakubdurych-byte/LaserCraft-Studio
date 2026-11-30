@@ -80,6 +80,7 @@ class StudioCanvas(QWidget):
 
         self._zoom: float = 1.0
         self._pan: QPointF = QPointF(40.0, 40.0)
+        self._view_rotation: float = 0.0
         self._target_zoom: float = 1.0
         self._target_pan: QPointF = QPointF(40.0, 40.0)
         self._zoom_anim_active: bool = False
@@ -579,15 +580,46 @@ class StudioCanvas(QWidget):
     # ------------------------------------------------------------------
     # Coordinate transforms & Snapping
     # ------------------------------------------------------------------
+    @property
+    def view_rotation(self) -> float:
+        return self._view_rotation
+
+    def set_view_rotation(self, angle_deg: float) -> None:
+        self._view_rotation = float(angle_deg) % 360.0
+        if self._view_rotation > 180.0:
+            self._view_rotation -= 360.0
+        self.update()
+
+    def reset_view_rotation(self) -> None:
+        if abs(self._view_rotation) > 1e-4:
+            self._view_rotation = 0.0
+            self.update()
+
+    def _doc_center_widget(self) -> QPointF:
+        r = self.ruler_offset
+        if not self.doc:
+            return QPointF(self.width() * 0.5, self.height() * 0.5)
+        return QPointF(
+            self.doc.width * 0.5 * self._zoom + self._pan.x() + r,
+            self.doc.height * 0.5 * self._zoom + self._pan.y() + r,
+        )
+
     def doc_to_widget(self, pt: QPointF) -> QPointF:
         r = self.ruler_offset
         return QPointF(pt.x() * self._zoom + self._pan.x() + r, pt.y() * self._zoom + self._pan.y() + r)
 
     def widget_to_doc(self, pt: QPointF) -> QPointF:
         r = self.ruler_offset
+        wpt = pt
+        if abs(self._view_rotation) > 1e-4 and self.doc is not None:
+            c = self._doc_center_widget()
+            rad = math.radians(-self._view_rotation)
+            ca, sa = math.cos(rad), math.sin(rad)
+            dx, dy = pt.x() - c.x(), pt.y() - c.y()
+            wpt = QPointF(c.x() + dx * ca - dy * sa, c.y() + dx * sa + dy * ca)
         return QPointF(
-            (pt.x() - r - self._pan.x()) / max(self._zoom, 1e-6),
-            (pt.y() - r - self._pan.y()) / max(self._zoom, 1e-6),
+            (wpt.x() - r - self._pan.x()) / max(self._zoom, 1e-6),
+            (wpt.y() - r - self._pan.y()) / max(self._zoom, 1e-6),
         )
 
     def doc_rect_to_widget(self, rect: QRectF) -> QRectF:
@@ -1133,6 +1165,13 @@ class StudioCanvas(QWidget):
             painter.setClipRect(QRectF(r, r, self.width() - r, self.height() - r))
 
         doc_rect = self.doc_rect_to_widget(QRectF(0, 0, self.doc.width, self.doc.height))
+        rotated = abs(self._view_rotation) > 1e-4
+        if rotated:
+            painter.save()
+            c = self._doc_center_widget()
+            painter.translate(c.x(), c.y())
+            painter.rotate(self._view_rotation)
+            painter.translate(-c.x(), -c.y())
 
         # Subtle Figma-like artboard title whisper above top-left edge
         if doc_rect.top() > r + 18 and doc_rect.width() > 140:
@@ -1248,6 +1287,25 @@ class StudioCanvas(QWidget):
         if self._tool:
             painter.save()
             self._tool.paint_overlay(painter)
+            painter.restore()
+
+        if rotated:
+            painter.restore()
+            # Subtle view rotation pill top-right
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            badge_r = QRectF(self.width() - 104, r + 10, 92, 22)
+            bg = QColor(pal.panel)
+            bg.setAlpha(215)
+            painter.setBrush(bg)
+            painter.setPen(QPen(QColor(pal.border_strong), 1.0))
+            painter.drawRoundedRect(badge_r, 6, 6)
+            f_rot = QFont()
+            f_rot.setPixelSize(10)
+            f_rot.setBold(True)
+            painter.setFont(f_rot)
+            painter.setPen(QColor(pal.accent))
+            painter.drawText(badge_r, Qt.AlignmentFlag.AlignCenter, f"View {self._view_rotation:+.0f}°")
             painter.restore()
 
         if self.show_rulers:

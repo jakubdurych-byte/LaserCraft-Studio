@@ -23,6 +23,7 @@ class StudioInspector(QWidget):
     activePanelChanged = pyqtSignal(str)
 
     PANEL_META: dict[str, tuple[str, str]] = {
+        "photo": ("Photo", "mode_photo"),
         "properties": ("Properties", "sliders"),
         "adjustments": ("Adjust", "adjust"),
         "cutout": ("Cutout", "ws_cutout"),

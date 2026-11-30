@@ -118,6 +118,15 @@ ADJUSTMENT_SPECS: dict[str, dict[str, Any]] = {
             "seed": None,
         },
     },
+    "lens_correction": {
+        "label": "Lens Correction",
+        "defaults": {
+            "distortion": 0.0,    # -50..50 (negative = barrel fix, positive = pincushion fix)
+            "ca_red": 0.0,        # -10..10 px chromatic aberration red radial shift
+            "ca_blue": 0.0,       # -10..10 px chromatic aberration blue radial shift
+            "vignette_fix": 0.0,  # -50..50 corner brightening/darkening
+        },
+    },
     "vignette": {
         "label": "Vignette",
         "defaults": {
@@ -810,6 +819,59 @@ def adjust_invert(rgba: np.ndarray) -> np.ndarray:
     return out
 
 
+def adjust_lens_correction(
+    rgba: np.ndarray,
+    *,
+    distortion: float = 0.0,
+    ca_red: float = 0.0,
+    ca_blue: float = 0.0,
+    vignette_fix: float = 0.0,
+) -> np.ndarray:
+    """Non-destructive radial lens distortion, chromatic aberration, and corner falloff correction."""
+    src = _ensure_rgba(rgba)
+    dist = float(np.clip(distortion, -50.0, 50.0))
+    car = float(np.clip(ca_red, -10.0, 10.0))
+    cab = float(np.clip(ca_blue, -10.0, 10.0))
+    vfix = float(np.clip(vignette_fix, -50.0, 50.0))
+    if abs(dist) < 1e-4 and abs(car) < 1e-4 and abs(cab) < 1e-4 and abs(vfix) < 1e-4:
+        return src.copy()
+
+    h, w = src.shape[:2]
+    cx, cy = (w - 1) * 0.5, (h - 1) * 0.5
+    norm_r = max(1.0, float(np.hypot(cx, cy)))
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    dx = (xx - cx) / norm_r
+    dy = (yy - cy) / norm_r
+    r2 = dx * dx + dy * dy
+
+    out = src.copy()
+    if abs(dist) >= 1e-4:
+        k1 = dist / 120.0
+        scale = 1.0 + k1 * r2
+        map_x = (cx + dx * scale * norm_r).astype(np.float32)
+        map_y = (cy + dy * scale * norm_r).astype(np.float32)
+        out = cv2.remap(out, map_x, map_y, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+
+    if abs(car) >= 1e-4:
+        s_r = 1.0 + (car / max(w, h, 100)) * 2.0
+        mx = (cx + (xx - cx) * s_r).astype(np.float32)
+        my = (cy + (yy - cy) * s_r).astype(np.float32)
+        out[:, :, 0] = cv2.remap(out[:, :, 0], mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+    if abs(cab) >= 1e-4:
+        s_b = 1.0 + (cab / max(w, h, 100)) * 2.0
+        mx = (cx + (xx - cx) * s_b).astype(np.float32)
+        my = (cy + (yy - cy) * s_b).astype(np.float32)
+        out[:, :, 2] = cv2.remap(out[:, :, 2], mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+    if abs(vfix) >= 1e-4:
+        gain = np.clip(1.0 + (vfix / 100.0) * r2, 0.25, 2.5)[:, :, None]
+        rgb = np.clip(out[:, :, :3].astype(np.float32) * gain, 0.0, 255.0).astype(np.uint8)
+        out[:, :, :3] = rgb
+
+    return np.ascontiguousarray(out)
+
+
 # ----------------------------------------------------------------------------
 # Dispatch table & stack runner
 # ----------------------------------------------------------------------------
@@ -825,6 +887,7 @@ _DISPATCH = {
     "motion_blur": adjust_motion_blur,
     "noise_reduction": adjust_noise_reduction,
     "grain": adjust_grain,
+    "lens_correction": adjust_lens_correction,
     "vignette": adjust_vignette,
     "threshold": adjust_threshold,
     "posterize": adjust_posterize,

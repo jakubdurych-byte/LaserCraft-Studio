@@ -31,18 +31,33 @@ _SELECTION_TOOL_IDS = {
     "select_lasso",
     "select_polygon",
     "select_wand",
+    "select_color",
     "select_object",
     "select_brush",
+}
+_BRUSH_LIKE_TOOL_IDS = {
+    "brush",
+    "pencil",
+    "airbrush",
+    "eraser",
+    "bg_eraser",
+    "obj_eraser",
+    "clone_stamp",
+    "healing_brush",
+    "spot_heal",
 }
 _VEC_CREATE_TOOL_IDS = {
     "vec_pen",
     "vec_freehand",
     "vec_line",
     "vec_rect",
+    "vec_rounded_rect",
     "vec_ellipse",
     "vec_polygon",
     "vec_star",
     "vec_text",
+    "vec_vtext",
+    "vec_text_path",
 }
 
 
@@ -512,15 +527,18 @@ class PropertiesPanel(PanelPage):
         shapes = self.canvas.selected_shapes()
         has_raster_sel = doc.selection is not None
 
-        # --- Context 1: Brush or Eraser active ---
-        if tid in ("brush", "eraser") and tool is not None:
-            is_eraser = tid == "eraser"
-            self.sec_brush.header.setText("ERASER" if is_eraser else "PAINT BRUSH")
+        # --- Context 1: Brush, Eraser, or Retouch tool active ---
+        if tid in _BRUSH_LIKE_TOOL_IDS and tool is not None:
+            has_color = tid in ("brush", "pencil", "airbrush")
+            self.sec_brush.header.setText(tool.name.upper())
             self.sec_brush.setVisible(True)
             self.sl_brush_size.setValue(getattr(tool, "size", 24))
-            self.sl_brush_opacity.setValue(getattr(tool, "opacity", 100))
-            self._brush_color_row.setVisible(not is_eraser)
-            if not is_eraser:
+            has_opacity = hasattr(tool, "opacity")
+            self.sl_brush_opacity.setVisible(has_opacity)
+            if has_opacity:
+                self.sl_brush_opacity.setValue(getattr(tool, "opacity", 100))
+            self._brush_color_row.setVisible(has_color)
+            if has_color:
                 self.btn_brush_color.setColor(getattr(tool, "color", "#000000"))
             self._syncing = False
             return
@@ -531,7 +549,7 @@ class PropertiesPanel(PanelPage):
             in_sel_tool = tid in _SELECTION_TOOL_IDS and tool is not None
             self._sel_mode_host.setVisible(in_sel_tool and tid != "select_brush")
             self.sl_sel_feather.setVisible(in_sel_tool and tid != "select_brush")
-            self.sl_wand_tol.setVisible(tid == "select_wand")
+            self.sl_wand_tol.setVisible(tid in ("select_wand", "select_color"))
             self.chk_wand_contig.setVisible(tid == "select_wand")
             self.sl_sel_brush.setVisible(tid == "select_brush")
             if in_sel_tool:

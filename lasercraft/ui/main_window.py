@@ -63,19 +63,30 @@ from lasercraft.ui.tool_rail import StudioToolRail
 from lasercraft.ui.toolbar_editor import ToolbarEditorDialog
 from lasercraft.ui.tools.base import CanvasTool
 from lasercraft.ui.tools.raster_tools import (
+    AirbrushTool,
+    BackgroundEraserTool,
     BrushSelectTool,
     BrushTool,
+    CloneStampTool,
+    ColorSelectTool,
     CropTool,
     EllipseSelectTool,
     EraserTool,
     EyedropperTool,
     HandTool,
+    HealingBrushTool,
     LassoSelectTool,
     MagicWandTool,
     MoveLayerTool,
+    ObjectEraserTool,
     ObjectSelectTool,
+    PencilTool,
+    PerspectiveCropTool,
     PolygonSelectTool,
     RectSelectTool,
+    RotateCanvasTool,
+    SpotRemovalTool,
+    StraightenTool,
     ZoomTool,
 )
 from lasercraft.ui.tools.vector_tools import (
@@ -86,12 +97,17 @@ from lasercraft.ui.tools.vector_tools import (
     PenTool,
     PolygonTool,
     RectTool,
+    RoundedRectTool,
     StarTool,
+    TextOnPathTool,
     TextTool,
     TraceTool,
     VectorSelectTool,
+    VerticalTextTool,
 )
 from lasercraft.ui.widgets.common import button, tool_button, vdivider
+from lasercraft.ui.workspaces import MODE_BY_ID, WORKSPACE_MODES, WorkspaceModeBar, resolve_mode_id
+from lasercraft.ui.workspaces.photo_panel import PhotoPanel
 from lasercraft.vector.model import EllipseShape, RectShape, StarShape, Style, TextShape
 
 
@@ -126,6 +142,9 @@ class LaserCraftWindow(QMainWindow):
         self._tool_actions: dict[str, QAction] = {}
         self._tool_shortcuts: list[QShortcut] = []
         self._workspace_id: str = "home"
+        self._active_mode: str = "raster"
+        self._previous_mode: str | None = None
+        self._mode_last_tool: dict[str, str] = {}
         self._compact_mode: bool = False
         self._inspector_visible_pref: bool = p.inspector_visible
 
@@ -272,6 +291,14 @@ class LaserCraftWindow(QMainWindow):
 
         root.addWidget(top_bar)
 
+        # ==================== 1b. Modular Creative Suite Mode Switcher (32px) ====================
+        self.mode_bar = WorkspaceModeBar()
+        self.mode_bar.modeSelected.connect(self.switch_workspace)
+        self.mode_bar.previousModeRequested.connect(self.return_to_previous_mode)
+        self.mode_bar.sendToRequested.connect(self.send_to_workspace)
+        self.mode_bar.setVisible(False)
+        root.addWidget(self.mode_bar)
+
         # ==================== 2. Clean Workspace Stack (Zero Double Left Rails!) ====================
         body = QWidget()
         blay = QHBoxLayout(body)
@@ -353,6 +380,9 @@ class LaserCraftWindow(QMainWindow):
         self.editor_splitter.addWidget(canvas_col)
 
         # Build Inspector Panels
+        self.photo_panel = PhotoPanel(self.canvas)
+        self.photo_panel.toolRequested.connect(self.select_tool)
+        self.photo_panel.batchRequested.connect(lambda: self.switch_workspace("batch"))
         self.properties_panel = PropertiesPanel(self.canvas)
         self.properties_panel.actionRequested.connect(self._on_canvas_quick_action)
         self.adjustments_panel = AdjustmentsPanel()
@@ -365,6 +395,7 @@ class LaserCraftWindow(QMainWindow):
 
         self.inspector = StudioInspector(
             panels={
+                "photo": self.photo_panel,
                 "properties": self.properties_panel,
                 "adjustments": self.adjustments_panel,
                 "cutout": self.cutout_panel,
@@ -391,19 +422,61 @@ class LaserCraftWindow(QMainWindow):
 
         # Page 3: Batch Automation Pipeline
         self.batch_workspace = BatchWorkspace(self.tasks)
-        self.batch_workspace.backRequested.connect(lambda: self.switch_workspace("design" if self.controllers else "home"))
+        self.batch_workspace.backRequested.connect(lambda: self.switch_workspace("raster" if self.controllers else "home"))
         self.main_stack.addWidget(self.batch_workspace)
+
+        # Page 4: Motion Graphics Workspace (expanded in Phase 3)
+        self.motion_workspace = self._build_mode_placeholder(
+            "Motion Studio",
+            "Keyframe animation, composition timeline, motion paths, easing & animated GIF / WebP / video export.",
+            "mode_motion",
+        )
+        self.main_stack.addWidget(self.motion_workspace)
+
+        # Page 5: Video Editing Workspace (expanded in Phase 4)
+        self.video_workspace = self._build_mode_placeholder(
+            "Video Studio",
+            "Multi-track timeline editing, cutting, trimming, transitions, color grading, titles, audio & video render.",
+            "mode_video",
+        )
+        self.main_stack.addWidget(self.video_workspace)
 
         blay.addWidget(self.main_stack, 1)
         root.addWidget(body, 1)
 
+    def _build_mode_placeholder(self, title: str, subtitle: str, icon_name: str) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.setSpacing(10)
+        lbl_t = QLabel(title)
+        lbl_t.setObjectName("AppTitle")
+        lbl_t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl_s = QLabel(subtitle)
+        lbl_s.setObjectName("Hint")
+        lbl_s.setWordWrap(True)
+        lbl_s.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl_s.setMaximumWidth(460)
+        lay.addWidget(lbl_t)
+        lay.addWidget(lbl_s)
+        lay.addWidget(
+            button("Return to Canvas", "chevron_left", lambda: self.switch_workspace("raster"), primary=False),
+            0,
+            Qt.AlignmentFlag.AlignHCenter,
+        )
+        return w
+
     def _build_tools(self) -> None:
         tool_classes = [
-            VectorSelectTool, NodeEditTool, HandTool, ZoomTool,
+            VectorSelectTool, NodeEditTool, HandTool, ZoomTool, RotateCanvasTool,
             MoveLayerTool, RectSelectTool, EllipseSelectTool, LassoSelectTool, PolygonSelectTool,
-            MagicWandTool, ObjectSelectTool, BrushSelectTool,
-            BrushTool, EraserTool, CropTool, EyedropperTool,
-            PenTool, FreehandTool, LineTool, RectTool, EllipseTool, PolygonTool, StarTool, TextTool,
+            MagicWandTool, ColorSelectTool, ObjectSelectTool, BrushSelectTool,
+            BrushTool, PencilTool, AirbrushTool,
+            EraserTool, BackgroundEraserTool, ObjectEraserTool,
+            SpotRemovalTool, HealingBrushTool, CloneStampTool,
+            CropTool, PerspectiveCropTool, StraightenTool, EyedropperTool,
+            PenTool, FreehandTool, LineTool, RectTool, RoundedRectTool, EllipseTool, PolygonTool, StarTool,
+            TextTool, VerticalTextTool, TextOnPathTool,
             TraceTool,
         ]
         self._tool_act_group = QActionGroup(self)
@@ -529,6 +602,13 @@ class LaserCraftWindow(QMainWindow):
 
         # Workspace & Themes
         m_ws = mb.addMenu("&Workspace")
+        m_modes = m_ws.addMenu(icons.icon("mode_raster"), "Creative Modes")
+        for mode in WORKSPACE_MODES:
+            self._act(m_modes, f"{mode.label}", mode.shortcut, mode.icon, lambda m=mode.id: self.switch_workspace(m))
+        m_modes.addSeparator()
+        self._act(m_modes, "Return to Previous Mode", "Alt+Left", "chevron_left", self.return_to_previous_mode)
+        m_ws.addSeparator()
+
         m_presets = m_ws.addMenu(icons.icon("layout"), "Workspace Presets")
         for key, cfg in preferences.WORKSPACE_PRESETS.items():
             self._act(m_presets, cfg["name"], None, "layout", lambda k=key: self.apply_workspace_preset(k))
@@ -693,20 +773,13 @@ class LaserCraftWindow(QMainWindow):
             CommandItem("Resize Image...", "Image", "resize", self.resize_image_dialog, "", "scale dimensions"),
             CommandItem("Auto-Trim Transparent Borders", "Image", "crop", self.auto_trim_active, "", "trim transparent"),
         ]
-        # Workflows
-        wf_list = [
-            ("home", "Studio Home Hub", "home"),
-            ("design", "Edit & Design Workspace", "edit"),
-            ("cutout", "AI Background Cutout", "ws_cutout"),
-            ("vector", "Vector Studio", "vector"),
-            ("trace", "Image-to-SVG Tracer", "ws_trace"),
-            ("laser", "Laser Cut Workshop", "ws_laser"),
-            ("enhance", "AI Upscale & Enhance", "ws_enhance"),
-            ("convert", "Quick Image Converter", "convert"),
-            ("batch", "Batch Automation Pipeline", "ws_batch"),
-        ]
-        for wid, title, ic in wf_list:
-            cmds.append(CommandItem(title, "Workflow", ic, lambda w=wid: self.switch_workspace(w), "", wid))
+        # Creative Suite Modes
+        cmds.append(CommandItem("Studio Home Hub", "Mode", "home", lambda: self.switch_workspace("home"), "Ctrl+Shift+H", "home start"))
+        for mode in WORKSPACE_MODES:
+            cmds.append(CommandItem(f"{mode.label} Workspace", "Mode", mode.icon, lambda m=mode.id: self.switch_workspace(m), mode.shortcut, mode.description))
+        cmds.append(CommandItem("AI Background Cutout", "Workflow", "ws_cutout", lambda: self.switch_workspace("cutout"), "", "cutout background remove"))
+        cmds.append(CommandItem("AI Upscale & Enhance", "Workflow", "ws_enhance", lambda: self.switch_workspace("enhance"), "", "enhance upscale"))
+        cmds.append(CommandItem("Batch Automation Pipeline", "Workflow", "ws_batch", lambda: self.switch_workspace("batch"), "", "batch folder automation"))
 
         # Workspace Personalities
         for key, cfg in preferences.WORKSPACE_PRESETS.items():
@@ -727,34 +800,78 @@ class LaserCraftWindow(QMainWindow):
         dlg.exec()
 
     def _select_tool_and_edit(self, tid: str) -> None:
-        if self._workspace_id in ("home", "convert", "batch"):
-            self.switch_workspace("design")
+        if self._workspace_id in ("home", "convert", "export", "batch", "motion", "video"):
+            self.switch_workspace("raster")
         self.select_tool(tid)
 
     # ------------------------------------------------------------------
-    # Workflows, Workspace Personalities & Inspector Coordination
+    # Creative Suite Modes, Layout Memory & Cross-Workspace Handoffs
     # ------------------------------------------------------------------
     def _launch_workflow_from_home(self, wid: str) -> None:
-        if wid in ("batch", "convert"):
-            self.switch_workspace(wid)
-            return
-        if not self.controllers:
-            # Stay helpful: open workflow directly (user can drop or load sample)
-            self.switch_workspace(wid)
-        else:
-            self.switch_workspace(wid)
+        self.switch_workspace(wid)
 
     def _sync_top_bar_context(self) -> None:
-        in_editor = self._workspace_id not in ("home", "convert", "batch")
+        on_home = self._workspace_id == "home"
+        in_canvas = self._workspace_id not in ("home", "convert", "export", "batch", "motion", "video")
+        self.mode_bar.setVisible(not on_home)
         for w in self._editor_top_widgets:
-            w.setVisible(in_editor)
-        self.btn_new_tab.setVisible(in_editor or bool(self.controllers))
+            w.setVisible(in_canvas)
+        self.btn_new_tab.setVisible(in_canvas or bool(self.controllers))
         self._sync_save_status()
 
+    def _save_mode_layout(self, mode_id: str) -> None:
+        if mode_id not in ("photo", "raster", "vector", "trace", "laser"):
+            return
+        sizes = self.editor_splitter.sizes()
+        iw = sizes[1] if len(sizes) == 2 and sizes[1] >= 240 else self.prefs_mgr.prefs.inspector_width
+        layouts = self.prefs_mgr.prefs.workspace_mode_layouts
+        if layouts is None:
+            layouts = {}
+            self.prefs_mgr.prefs.workspace_mode_layouts = layouts
+        layouts[mode_id] = {
+            "inspector_visible": self.inspector.isVisible(),
+            "inspector_width": int(iw),
+            "layers_collapsed": bool(self.inspector._layers_collapsed),
+            "show_rulers": bool(self.canvas.show_rulers),
+            "last_tool": self._mode_last_tool.get(mode_id, self.canvas._tool.id if self.canvas._tool else "vec_select"),
+        }
+
+    def return_to_previous_mode(self) -> None:
+        if self._previous_mode and self._previous_mode != self._active_mode:
+            self.switch_workspace(self._previous_mode)
+
+    def send_to_workspace(self, target_mode: str) -> None:
+        """Cross-workspace handoff preserving the active document & selection without reloading."""
+        canonical = resolve_mode_id(target_mode)
+        if canonical not in MODE_BY_ID:
+            return
+        if canonical == "photo" and self.active_controller and not self.active_controller.doc.active_raster():
+            # Ensure a raster target exists if user sends a pure vector doc to Photo
+            for lyr in reversed(self.active_controller.doc.all_layers()):
+                if isinstance(lyr, RasterLayer):
+                    self.active_controller.set_active(lyr.id)
+                    break
+        self.switch_workspace(canonical)
+        if canonical == "laser":
+            self.laser_panel.ops_widget.refresh()
+        elif canonical == "photo":
+            self.photo_panel.refresh()
+        spec = MODE_BY_ID[canonical]
+        self.toasts.show_toast("Workspace Handoff", f"Document active in {spec.label} workspace.", "info")
+
     def switch_workspace(self, wid: str) -> None:
-        if wid == "edit":
-            wid = "design"
-        was_non_editor = self._workspace_id in ("home", "convert", "batch")
+        prev_wid = self._workspace_id
+        prev_mode = self._active_mode if prev_wid != "home" else None
+
+        if prev_mode in ("photo", "raster", "vector", "trace", "laser"):
+            self._save_mode_layout(prev_mode)
+
+        if wid in ("edit", "design", "pixel"):
+            wid = "raster"
+        elif wid == "convert":
+            wid = "export"
+
+        was_non_canvas = prev_wid in ("home", "convert", "export", "batch", "motion", "video")
         self._workspace_id = wid
 
         if wid == "home":
@@ -762,7 +879,25 @@ class LaserCraftWindow(QMainWindow):
             self.main_stack.setCurrentIndex(0)
             self._sync_top_bar_context()
             return
-        if wid == "convert":
+
+        # Determine canonical top-bar mode for mode_bar highlight
+        if wid in ("cutout", "enhance"):
+            canonical_mode = "raster"
+        elif wid == "batch":
+            canonical_mode = "export"
+        else:
+            canonical_mode = resolve_mode_id(wid)
+
+        if prev_mode and prev_mode != canonical_mode and prev_mode in MODE_BY_ID:
+            self._previous_mode = prev_mode
+            self.mode_bar.set_can_go_back(True, MODE_BY_ID[prev_mode].label)
+
+        if canonical_mode in MODE_BY_ID:
+            self._active_mode = canonical_mode
+            self.mode_bar.set_active_mode(canonical_mode)
+            self.prefs_mgr.prefs.workspace_mode = canonical_mode
+
+        if wid == "export":
             self.convert_workspace.set_controller(self.active_controller)
             self.main_stack.setCurrentIndex(2)
             self._sync_top_bar_context()
@@ -771,43 +906,89 @@ class LaserCraftWindow(QMainWindow):
             self.main_stack.setCurrentIndex(3)
             self._sync_top_bar_context()
             return
+        if wid == "motion":
+            self.main_stack.setCurrentIndex(4)
+            self._sync_top_bar_context()
+            return
+        if wid == "video":
+            self.main_stack.setCurrentIndex(5)
+            self._sync_top_bar_context()
+            return
 
-        # Canvas Editor Workflows (design | cutout | vector | trace | laser | enhance)
+        # Canvas Editor Modes (photo | raster | vector | trace | laser | cutout | enhance)
         self.main_stack.setCurrentIndex(1)
         self._sync_top_bar_context()
 
+        spec = MODE_BY_ID.get(canonical_mode, MODE_BY_ID["raster"])
         cur_preset, cfg = preferences.resolve_workspace_preset(self.prefs_mgr.prefs.workspace_preset)
-        default_panels = list(cfg.get("panels", ["properties", "adjustments"]))
-        wf_panels: dict[str, tuple[list[str], str]] = {
-            "design": (default_panels, "properties"),
-            "cutout": (["properties", "cutout"], "cutout"),
-            "vector": (["properties", "trace"], "properties"),
-            "trace": (["properties", "trace"], "trace"),
-            "laser": (["laser", "trace", "properties"], "laser"),
-            "enhance": (["properties", "enhance"], "enhance"),
-        }
-        visible_tabs, focus_tab = wf_panels.get(wid, (default_panels, "properties"))
+
+        # Workspace-specific grouped tool rail
+        if spec.tool_groups:
+            self.tool_rail.set_groups(spec.tool_groups)
+        else:
+            self.tool_rail.set_groups(None)
+
+        # Contextual inspector panels for the active mode / sub-workflow
+        if wid == "cutout":
+            visible_tabs, focus_tab = ["properties", "cutout"], "cutout"
+        elif wid == "enhance":
+            visible_tabs, focus_tab = ["properties", "enhance"], "enhance"
+        else:
+            visible_tabs = list(spec.inspector_panels)
+            focus_tab = spec.focus_panel
+
         self.inspector.set_visible_panels(visible_tabs)
         self.inspector.set_active_panel(focus_tab, animate=True)
 
-        # Focused tool workflows (cutout/trace/laser/enhance) ensure the inspector is open so the user sees controls immediately
-        if wid in ("cutout", "trace", "laser", "enhance"):
-            self._set_inspector_visible(True)
-        elif cur_preset != "minimal" and self._inspector_visible_pref:
-            self._set_inspector_visible(True)
+        # Restore per-mode saved layout (or mode defaults on first entry)
+        saved_m = (self.prefs_mgr.prefs.workspace_mode_layouts or {}).get(canonical_mode)
+        if saved_m and wid not in ("cutout", "enhance"):
+            want_insp = bool(saved_m.get("inspector_visible", True))
+            if cur_preset == "minimal" and canonical_mode == "raster":
+                want_insp = False
+            self._set_inspector_visible(want_insp)
+            self.inspector.set_layers_collapsed(bool(saved_m.get("layers_collapsed", not spec.show_layers_drawer)))
+            iw = int(saved_m.get("inspector_width", spec.inspector_width))
+            self.editor_splitter.setSizes([max(400, self.width() - iw), iw])
+            self.canvas.show_rulers = bool(saved_m.get("show_rulers", spec.show_rulers))
         else:
-            self._sync_floating_chrome()
+            if wid in ("photo", "cutout", "trace", "laser", "enhance", "vector"):
+                self._set_inspector_visible(True)
+            elif cur_preset != "minimal" and self._inspector_visible_pref:
+                self._set_inspector_visible(True)
+            else:
+                self._sync_floating_chrome()
+            self.inspector.set_layers_collapsed(not spec.show_layers_drawer)
+            iw = spec.inspector_width
+            self.editor_splitter.setSizes([max(400, self.width() - iw), iw])
+            self.canvas.show_rulers = bool(spec.show_rulers)
 
-        if wid == "vector" and self.canvas._tool and self.canvas._tool.group != "vector":
-            self.select_tool("vec_select")
+        self.canvas._sync_overlays()
+        self._sync_view_menu_actions()
 
-        if was_non_editor:
+        # Select mode-appropriate tool (preserving last-used tool for that mode)
+        desired_tool = self._mode_last_tool.get(canonical_mode) or (saved_m.get("last_tool") if saved_m else None) or spec.default_tool
+        if wid == "trace":
+            desired_tool = "trace_tool"
+        elif wid == "vector" and self.canvas._tool and self.canvas._tool.group != "vector":
+            desired_tool = "vec_select"
+        if desired_tool in self._tools:
+            self.select_tool(desired_tool)
+
+        if canonical_mode == "photo":
+            self.photo_panel.refresh()
+        elif canonical_mode == "laser":
+            self.laser_panel.ops_widget.refresh()
+        elif canonical_mode != "photo" and self.photo_panel.chk_compare.isChecked():
+            self.photo_panel.chk_compare.setChecked(False)
+
+        if was_non_canvas:
             self.canvas._reposition_overlays()
             QTimer.singleShot(0, self.canvas._reposition_overlays)
 
     def _focus_inspector_panel(self, pid: str) -> None:
-        if self._workspace_id in ("home", "convert", "batch"):
-            self.switch_workspace("design")
+        if self._workspace_id in ("home", "convert", "export", "batch", "motion", "video"):
+            self.switch_workspace("raster")
         self._set_inspector_visible(True)
         self.inspector.set_active_panel(pid)
 
@@ -829,8 +1010,12 @@ class LaserCraftWindow(QMainWindow):
             return
         cur_preset, cfg = preferences.resolve_workspace_preset(self.prefs_mgr.prefs.workspace_preset)
         # Show the horizontal options strip ONLY when the side inspector is hidden (Minimal mode),
-        # or in Advanced workspace, or for an active inline Crop confirm strip.
-        needs_bar = (not self.inspector.isVisible()) or bool(cfg.get("show_options", False)) or tool.id == "crop"
+        # in Advanced workspace, or for tools with inline Apply/Reset action bars.
+        needs_bar = (
+            (not self.inspector.isVisible())
+            or bool(cfg.get("show_options", False))
+            or tool.id in ("crop", "perspective_crop", "rotate_canvas")
+        )
         self.options_bar.setVisible(needs_bar)
 
     def _set_inspector_visible(self, visible: bool) -> None:
@@ -944,6 +1129,7 @@ class LaserCraftWindow(QMainWindow):
             return
         if tool_id in self._tool_actions:
             self._tool_actions[tool_id].setChecked(True)
+        self._mode_last_tool[self._active_mode] = tool_id
         self.tool_rail.set_active_tool(tool_id)
         self.canvas.set_tool(tool)
         self.lbl_tool_name.setText(tool.name)
@@ -1012,6 +1198,7 @@ class LaserCraftWindow(QMainWindow):
             self._update_brand_and_pill(spec)
             self.canvas.refresh_theme()
             self.home_screen.refresh()
+            self.mode_bar.refresh_icons()
             self.tool_rail.update()
             if hasattr(self, "menu_themes"):
                 self._populate_theme_menu(self.menu_themes)
@@ -1241,7 +1428,7 @@ class LaserCraftWindow(QMainWindow):
 
     def _sync_save_status(self) -> None:
         ctrl = self.active_controller
-        in_editor = self._workspace_id not in ("home", "convert", "batch")
+        in_editor = self._workspace_id not in ("home", "convert", "export", "batch", "motion", "video")
         if ctrl is None or not in_editor:
             self.lbl_save_status.setVisible(False)
             self.btn_save_top.setEnabled(ctrl is not None)
@@ -1295,6 +1482,7 @@ class LaserCraftWindow(QMainWindow):
         ctrl = self.active_controller
         self.canvas.set_controller(ctrl, fit=True)
         for panel in (
+            self.photo_panel,
             self.layers_panel,
             self.history_panel,
             self.properties_panel,
@@ -1706,6 +1894,8 @@ class LaserCraftWindow(QMainWindow):
     # ------------------------------------------------------------------
     def _apply_responsive_layout(self) -> None:
         w = self.width()
+        if hasattr(self, "mode_bar"):
+            self.mode_bar.set_compact(w < 1020)
         is_compact = w < 1040
         if is_compact != self._compact_mode:
             self._compact_mode = is_compact
@@ -1861,6 +2051,7 @@ class LaserCraftWindow(QMainWindow):
                         return
 
         self.settings.setValue("ui/v2_geometry", self.saveGeometry())
+        self._save_mode_layout(self._active_mode)
         sizes = self.editor_splitter.sizes()
         if len(sizes) == 2 and sizes[1] >= 240:
             self.prefs_mgr.prefs.inspector_width = sizes[1]

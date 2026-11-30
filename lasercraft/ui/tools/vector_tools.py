@@ -17,6 +17,7 @@ from lasercraft.ui.tools.base import CanvasTool
 from lasercraft.ui.widgets.common import ColorButton
 from lasercraft.vector.model import (
     EllipseShape,
+    GroupShape,
     LineShape,
     Node,
     PathShape,
@@ -1178,3 +1179,114 @@ class TraceTool(CanvasTool):
             self.statusMessage.emit("Adjust trace settings in the Trace panel, then Preview or Apply.")
             return True
         return False
+
+
+class RoundedRectTool(RectTool):
+    id = "vec_rounded_rect"
+    name = "Rounded Rectangle"
+    icon_name = "rounded_rect"
+    shortcut = ""
+    tooltip = "Draw a rounded rectangle (Shift=Square)"
+
+    def __init__(self, canvas) -> None:
+        super().__init__(canvas)
+        self.corner_radius = 18.0
+
+
+class VerticalTextTool(TextTool):
+    id = "vec_vtext"
+    name = "Vertical Text"
+    icon_name = "text_vertical"
+    shortcut = ""
+    tooltip = "Click to place vertically stacked editable vector text"
+
+    def mouse_press(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if event.button() != Qt.MouseButton.LeftButton or not self.canvas.controller:
+            return False
+        text, ok = QInputDialog.getText(self.canvas, "Add Vertical Text", "Text:", text="STUDIO")
+        if ok and text:
+            vertical = "\n".join(list(text))
+            with self.canvas.controller.edit("Add Vertical Text"):
+                lyr = _ensure_vector_layer(self.canvas)
+                if lyr:
+                    shape = TextShape(
+                        style=self._make_style(),
+                        x=doc_pt.x(),
+                        y=doc_pt.y(),
+                        text=vertical,
+                        font_size=self.font_size,
+                        line_height=1.05,
+                        name=f"VText: {text[:16]}",
+                    )
+                    lyr.shapes.append(shape)
+                    self.canvas.set_selected_shapes([shape.id])
+            self.canvas.update()
+        return True
+
+
+class TextOnPathTool(TextTool):
+    id = "vec_text_path"
+    name = "Text on Path"
+    icon_name = "text_path"
+    shortcut = ""
+    tooltip = "Click any vector shape or path to place editable text along its contour"
+
+    def _find_target_shape(self, doc_pt: QPointF) -> Shape | None:
+        if not self.canvas.doc:
+            return None
+        tol = max(8.0, 12.0 / max(self.canvas.zoom, 0.1))
+        for lyr in reversed(self.canvas.doc.visible_vector_layers(unlocked_only=False)):
+            for s in reversed(lyr.shapes):
+                if s.visible and s.hit_test(doc_pt.x(), doc_pt.y(), tol):
+                    return s
+        # Fallback: nearest visible vector shape
+        for lyr in reversed(self.canvas.doc.visible_vector_layers(unlocked_only=False)):
+            for s in reversed(lyr.shapes):
+                if s.visible:
+                    return s
+        return None
+
+    def mouse_press(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if event.button() != Qt.MouseButton.LeftButton or not self.canvas.controller:
+            return False
+        target = self._find_target_shape(doc_pt)
+        if target is None:
+            self.statusMessage.emit("Draw a vector path or shape first, then click it with Text on Path.")
+            return False
+        text, ok = QInputDialog.getText(self.canvas, "Text on Path", "Text along path:", text="LASERCRAFT STUDIO")
+        if not (ok and text.strip()):
+            return True
+        path = target.path()
+        length = path.length()
+        if length < 10.0:
+            return True
+        chars = list(text)
+        step = min(self.font_size * 0.68, (length * 0.86) / max(1, len(chars)))
+        start_d = max(0.0, (length - step * len(chars)) * 0.5)
+        glyphs: list[Shape] = []
+        for idx, ch in enumerate(chars):
+            if ch.isspace():
+                continue
+            d = start_d + (idx + 0.5) * step
+            t = max(0.0, min(1.0, path.percentAtLength(min(length, d))))
+            pt = path.pointAtPercent(t)
+            ang = -path.angleAtPercent(t)
+            g = TextShape(
+                style=self._make_style(),
+                x=pt.x(),
+                y=pt.y(),
+                text=ch,
+                font_size=self.font_size,
+                name=ch,
+            )
+            g.transform = rotation(ang, pt.x(), pt.y())
+            glyphs.append(g)
+        if glyphs:
+            with self.canvas.controller.edit("Text on Path"):
+                lyr = _ensure_vector_layer(self.canvas)
+                if lyr:
+                    grp = GroupShape(children=glyphs, name=f"PathText: {text[:16]}")
+                    lyr.shapes.append(grp)
+                    self.canvas.set_selected_shapes([grp.id])
+            self.canvas.update()
+        return True

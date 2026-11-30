@@ -15,50 +15,67 @@ from lasercraft.core.paths import user_config_dir
 DEFAULT_TOOLBAR_ITEMS: list[str] = [
     "vec_select",
     "vec_node",
-    "hand",
-    "zoom",
     "---",
     "move_layer",
+    "select_object",
     "select_rect",
     "select_ellipse",
     "select_lasso",
     "select_polygon",
     "select_wand",
-    "select_object",
+    "select_color",
     "select_brush",
     "---",
-    "brush",
-    "eraser",
     "crop",
+    "perspective_crop",
+    "straighten",
+    "---",
+    "brush",
+    "pencil",
+    "airbrush",
+    "eraser",
+    "bg_eraser",
+    "obj_eraser",
+    "spot_heal",
+    "healing_brush",
+    "clone_stamp",
     "eyedropper",
     "---",
     "vec_pen",
     "vec_freehand",
-    "vec_line",
     "vec_rect",
+    "vec_rounded_rect",
     "vec_ellipse",
     "vec_polygon",
     "vec_star",
+    "vec_line",
     "vec_text",
+    "vec_vtext",
+    "vec_text_path",
     "---",
     "trace_tool",
+    "zoom",
+    "hand",
+    "rotate_canvas",
 ]
 
-# Grouped tool slots for a compact, clean everyday toolbar with expandable flyouts
+# Photoshop-inspired grouped tool slots with expandable flyouts
 TOOL_GROUPS: list[dict[str, Any]] = [
-    {"id": "grp_select", "label": "Select", "tools": ["vec_select", "vec_node"]},
-    {"id": "grp_move", "label": "Move", "tools": ["move_layer"]},
-    {"id": "grp_marquee", "label": "Selection", "tools": ["select_rect", "select_ellipse", "select_lasso", "select_polygon", "select_wand", "select_object", "select_brush"]},
-    {"id": "grp_crop", "label": "Crop", "tools": ["crop", "eyedropper"]},
-    {"id": "grp_brush", "label": "Brush", "tools": ["brush"]},
-    {"id": "grp_eraser", "label": "Eraser", "tools": ["eraser"]},
+    {"id": "grp_vec_select", "label": "Select", "tools": ["vec_select", "vec_node"]},
+    {"id": "grp_selection", "label": "Selection", "tools": ["move_layer", "select_object", "select_rect", "select_ellipse", "select_lasso", "select_polygon", "select_wand", "select_color", "select_brush"]},
+    {"id": "grp_crop", "label": "Crop", "tools": ["crop", "perspective_crop", "straighten"]},
     {"id": "sep_1", "separator": True},
-    {"id": "grp_draw", "label": "Pen & Path", "tools": ["vec_pen", "vec_freehand", "vec_line"]},
-    {"id": "grp_shapes", "label": "Shapes", "tools": ["vec_rect", "vec_ellipse", "vec_polygon", "vec_star"]},
-    {"id": "grp_type", "label": "Text", "tools": ["vec_text"]},
+    {"id": "grp_brush", "label": "Brush", "tools": ["brush", "pencil", "airbrush"]},
+    {"id": "grp_eraser", "label": "Eraser", "tools": ["eraser", "bg_eraser", "obj_eraser"]},
+    {"id": "grp_retouch", "label": "Retouch", "tools": ["spot_heal", "healing_brush", "clone_stamp"]},
+    {"id": "grp_eyedropper", "label": "Color Picker", "tools": ["eyedropper"]},
     {"id": "sep_2", "separator": True},
+    {"id": "grp_vector", "label": "Vector", "tools": ["vec_pen", "vec_freehand", "vec_node"]},
+    {"id": "grp_shapes", "label": "Shapes", "tools": ["vec_rect", "vec_rounded_rect", "vec_ellipse", "vec_polygon", "vec_star", "vec_line"]},
+    {"id": "grp_text", "label": "Text", "tools": ["vec_text", "vec_vtext", "vec_text_path"]},
+    {"id": "sep_3", "separator": True},
     {"id": "grp_trace", "label": "Trace", "tools": ["trace_tool"]},
-    {"id": "grp_nav", "label": "Navigate", "tools": ["hand", "zoom"]},
+    {"id": "grp_nav", "label": "Navigate", "tools": ["zoom", "hand", "rotate_canvas"]},
 ]
 
 # Clean workspace presets: Minimal, Standard, Advanced, Vector, Laser
@@ -197,7 +214,10 @@ class StudioPreferences:
 
     # Workspace & Panels
     workspace_preset: str = "standard"
+    workspace_mode: str = "raster"
+    workspace_mode_layouts: dict[str, dict[str, Any]] = field(default_factory=dict)
     custom_workspaces: dict[str, dict[str, Any]] = field(default_factory=dict)
+    photo_presets: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     allow_floating_docks: bool = True
     allow_tabbed_docks: bool = True
     inspector_width: int = 296
@@ -205,7 +225,7 @@ class StudioPreferences:
     layers_drawer_height: int = 210
     layers_drawer_collapsed: bool = False
     show_home_tips: bool = False
-    favorite_workflows: list[str] = field(default_factory=lambda: ["cutout", "trace", "laser", "convert"])
+    favorite_workflows: list[str] = field(default_factory=lambda: ["photo", "raster", "vector", "laser"])
 
     # Toolbar Customization
     toolbar_items: list[str] = field(default_factory=lambda: list(DEFAULT_TOOLBAR_ITEMS))
@@ -213,6 +233,7 @@ class StudioPreferences:
     toolbar_icon_size: int = 17  # 14..28
     toolbar_button_size: int = 32  # 26..48
     grouped_toolbar: bool = True
+    tool_group_last_used: dict[str, str] = field(default_factory=dict)
 
     # Canvas Defaults & Environment
     canvas_backdrop: str = "checker"  # checker | dark | gray | white

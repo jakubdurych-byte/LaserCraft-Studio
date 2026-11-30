@@ -175,12 +175,14 @@ class StudioHomeScreen(QScrollArea):
     ]
 
     FEATURED_WORKFLOWS: list[tuple[str, str, str]] = [
-        ("cutout", "Remove Background", "ws_cutout"),
-        ("trace", "Vector Trace", "ws_trace"),
-        ("laser", "Laser Prep", "ws_laser"),
-        ("enhance", "Upscale & Enhance", "ws_enhance"),
-        ("convert", "Quick Convert", "convert"),
-        ("batch", "Batch Automation", "ws_batch"),
+        ("photo", "Photo Grading", "mode_photo"),
+        ("raster", "Raster & Cutout", "mode_raster"),
+        ("vector", "Vector Design", "mode_vector"),
+        ("trace", "Vector Trace", "mode_trace"),
+        ("laser", "Laser Workshop", "mode_laser"),
+        ("motion", "Motion Studio", "mode_motion"),
+        ("video", "Video Editor", "mode_video"),
+        ("export", "Export & Batch", "mode_export"),
     ]
 
     def __init__(self, parent: QWidget | None = None) -> None:

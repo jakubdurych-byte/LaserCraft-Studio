@@ -1784,6 +1784,44 @@ QWidget#WorkspaceBar, QWidget#StudioTopBar {{
     border-bottom: 1px solid {p.divider};
 }}
 
+QFrame#ModeSwitcherBar {{
+    background: {p.panel};
+    border-bottom: 1px solid {p.divider};
+}}
+QToolButton#ModeTabBtn {{
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: {max(5, r_sm + 1)}px;
+    color: {p.text_dim};
+    font-size: {max(10, fpx - 1)}px;
+    font-weight: 500;
+    padding: 2px 9px;
+}}
+QToolButton#ModeTabBtn:hover {{
+    background: {subtle_text_hover};
+    color: {p.text};
+}}
+QToolButton#ModeTabBtn:checked {{
+    background: {subtle_accent_bg};
+    border-color: {rgba_css(p.accent, 0.35)};
+    color: {p.accent if p.dark else p.text};
+    font-weight: 600;
+}}
+QPushButton#ModeSendBtn {{
+    background: transparent;
+    border: 1px solid {p.border};
+    border-radius: {max(5, r_sm + 1)}px;
+    color: {p.text_dim};
+    font-size: {max(10, fpx - 1)}px;
+    font-weight: 500;
+    padding: 2px 9px;
+}}
+QPushButton#ModeSendBtn:hover {{
+    background: {subtle_text_hover};
+    border-color: {p.border_strong};
+    color: {p.text};
+}}
+
 QLabel#BrandTitle {{
     font-family: {hfamily};
     font-size: {fpx + 2}px;

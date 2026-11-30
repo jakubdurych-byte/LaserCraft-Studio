@@ -148,7 +148,8 @@ class StudioToolRail(QWidget):
         self.setObjectName("ToolRailSurface")
         self._catalog: dict[str, dict[str, str]] = {}
         self._active_tool: str = "vec_select"
-        self._group_active: dict[str, str] = {}
+        self._group_active: dict[str, str] = dict(getattr(preferences.current(), "tool_group_last_used", {}) or {})
+        self._custom_groups: list[dict[str, Any]] | None = None
         self._slot_buttons: list[tuple[_ToolGroupButton, str, str, list[str]]] = []
         self._flyout: _ToolFlyoutPopup | None = None
 
@@ -188,6 +189,11 @@ class StudioToolRail(QWidget):
     def set_catalog(self, catalog: dict[str, dict[str, str]]) -> None:
         self._catalog = catalog
 
+    def set_groups(self, groups: list[dict[str, Any]] | tuple[dict[str, Any], ...] | None) -> None:
+        """Apply workspace-specific tool groups (or None to fall back to global TOOL_GROUPS)."""
+        self._custom_groups = list(groups) if groups is not None else None
+        self.rebuild()
+
     def rebuild(
         self,
         *,
@@ -202,10 +208,11 @@ class StudioToolRail(QWidget):
         ic_sz = icon_size if icon_size is not None else p.toolbar_icon_size
         btn_sz = button_size if button_size is not None else p.toolbar_button_size
         eff_items = items if items is not None else p.toolbar_items
+        # Always allow grouped mode when mode-specific groups are active unless user switched to icons_and_labels or custom flat list
         use_grouped = (
             grouped
             if grouped is not None
-            else (p.grouped_toolbar and mode == "icons_only" and eff_items == preferences.DEFAULT_TOOLBAR_ITEMS)
+            else (p.grouped_toolbar and mode == "icons_only" and (self._custom_groups is not None or eff_items == preferences.DEFAULT_TOOLBAR_ITEMS))
         )
 
         # Clear existing layout cleanly (detach immediately so old buttons never linger at 0,0!)
@@ -221,7 +228,8 @@ class StudioToolRail(QWidget):
 
         if use_grouped:
             self.setFixedWidth(max(44, btn_sz + 10))
-            for grp in preferences.TOOL_GROUPS:
+            active_groups = self._custom_groups if self._custom_groups is not None else preferences.TOOL_GROUPS
+            for grp in active_groups:
                 if grp.get("separator"):
                     sep = separator()
                     sep.setContentsMargins(4, 3, 4, 3)
@@ -326,7 +334,16 @@ class StudioToolRail(QWidget):
 
     def _on_flyout_picked(self, gid: str, tid: str) -> None:
         self._group_active[gid] = tid
+        self._persist_last_used(gid, tid)
         self.toolSelected.emit(tid)
+
+    def _persist_last_used(self, gid: str, tid: str) -> None:
+        p = preferences.current()
+        if getattr(p, "tool_group_last_used", None) is None:
+            p.tool_group_last_used = {}
+        if p.tool_group_last_used.get(gid) != tid:
+            p.tool_group_last_used[gid] = tid
+            preferences.manager().save(emit=False)
 
     def set_active_tool(self, tool_id: str) -> None:
         self._active_tool = tool_id
@@ -334,6 +351,7 @@ class StudioToolRail(QWidget):
             in_slot = tool_id in tids
             if in_slot and len(tids) > 1:
                 self._group_active[gid] = tool_id
+                self._persist_last_used(gid, tool_id)
                 self._bind_button(btn, tool_id, glabel, tids, show_text=(btn.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextBesideIcon))
             btn.setChecked(in_slot)
 

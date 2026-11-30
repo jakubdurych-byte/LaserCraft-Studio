@@ -28,9 +28,14 @@ class LaserPanel(PanelPage):
         # --- Basic Laser Preparation ---
         s_opt = self.section("Laser Preparation", True)
         from lasercraft.laser.optimizer import LASER_PRESETS
+        from lasercraft.ui.workspaces.laser_ops import LaserOperationsWidget
 
         self.cmb_preset = combo([(p.name, k) for k, p in LASER_PRESETS.items()], on_change=self._on_preset_changed)
         s_opt.addRow("Machine", self.cmb_preset)
+
+        self.ops_widget = LaserOperationsWidget(self.canvas)
+        self.ops_widget.operationsChanged.connect(lambda: self._toggle_cut_preview(True) if self.chk_preview.isChecked() else None)
+        s_opt.addWidget(self.ops_widget)
 
         s_opt.addWidget(button("Optimize Paths", "optimize", self._run_optimize, primary=True))
         s_opt.addLayout(hbox(
@@ -103,6 +108,7 @@ class LaserPanel(PanelPage):
             self.chk_preview.setChecked(False)
         if ctrl is not None:
             ctrl.changed.connect(self._on_doc_changed)
+        self.ops_widget.set_controller(ctrl)
 
     def _on_doc_changed(self) -> None:
         if self._report is not None:
@@ -110,6 +116,7 @@ class LaserPanel(PanelPage):
             self.issue_list.clear()
             self.issue_list.setVisible(False)
             self.canvas.set_diagnostic_segments([])
+        self.ops_widget.refresh()
         if self.chk_preview.isChecked():
             self._toggle_cut_preview(True)
 

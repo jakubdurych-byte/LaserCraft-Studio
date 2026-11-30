@@ -1022,3 +1022,787 @@ class EyedropperTool(CanvasTool):
             self._sampling = False
             return True
         return False
+
+
+# ----------------------------------------------------------------------------
+# Extended Creative Suite Tools (Color Select, Straighten, Perspective Crop,
+# Pencil, Airbrush, Background/Object Eraser, Clone/Healing/Spot, Rotate View)
+# ----------------------------------------------------------------------------
+class ColorSelectTool(_BaseSelectionTool):
+    id = "select_color"
+    name = "Color Selection"
+    icon_name = "color_select"
+    tooltip = "Select all matching colors across the active layer (Shift=Add, Alt=Subtract)"
+
+    def __init__(self, canvas) -> None:
+        super().__init__(canvas)
+        self.tolerance: int = 32
+
+    def cursor(self):
+        return Qt.CursorShape.CrossCursor
+
+    def mouse_press(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if event.button() != Qt.MouseButton.LeftButton or not self.canvas.doc:
+            return False
+        lyr = self.canvas.doc.active_raster()
+        if not lyr:
+            return False
+        lx = int(math.floor(doc_pt.x() - lyr.x))
+        ly = int(math.floor(doc_pt.y() - lyr.y))
+        arr = lyr.rendered()
+        if not (0 <= lx < arr.shape[1] and 0 <= ly < arr.shape[0]):
+            return False
+        from lasercraft.raster.selection import color_range_selection
+
+        target = tuple(int(c) for c in arr[ly, lx, :3])
+        local_mask = color_range_selection(arr, target, tolerance=self.tolerance, fuzziness=max(8, self.tolerance // 3))
+        doc_mask = np.zeros((self.canvas.doc.height, self.canvas.doc.width), dtype=np.uint8)
+        x0 = max(0, lyr.x)
+        y0 = max(0, lyr.y)
+        x1 = min(self.canvas.doc.width, lyr.x + arr.shape[1])
+        y1 = min(self.canvas.doc.height, lyr.y + arr.shape[0])
+        if x1 > x0 and y1 > y0:
+            doc_mask[y0:y1, x0:x1] = local_mask[y0 - lyr.y : y1 - lyr.y, x0 - lyr.x : x1 - lyr.x]
+        self._commit_mask(doc_mask, event.modifiers(), "Color Range Selection")
+        self.statusMessage.emit(f"Selected color RGB{target} (tolerance {self.tolerance})")
+        return True
+
+    def build_options_widget(self) -> QWidget:
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        lay.addWidget(QLabel("Tolerance:"))
+        sp = QSpinBox()
+        sp.setRange(1, 180)
+        sp.setValue(self.tolerance)
+        sp.valueChanged.connect(lambda v: setattr(self, "tolerance", v))
+        lay.addWidget(sp)
+        lay.addStretch(1)
+        return w
+
+
+class StraightenTool(CanvasTool):
+    id = "straighten"
+    name = "Straighten"
+    icon_name = "straighten"
+    group = "raster"
+    tooltip = "Drag along a tilted horizon or vertical edge to auto-straighten and crop"
+
+    def __init__(self, canvas) -> None:
+        super().__init__(canvas)
+        self._p0: QPointF | None = None
+        self._p1: QPointF | None = None
+
+    def cursor(self):
+        return Qt.CursorShape.CrossCursor
+
+    def deactivate(self) -> None:
+        self._p0 = self._p1 = None
+
+    def mouse_press(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if event.button() == Qt.MouseButton.LeftButton and self.canvas.doc:
+            self._p0 = doc_pt
+            self._p1 = doc_pt
+            self.canvas.update()
+            return True
+        return False
+
+    def mouse_move(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if self._p0 is not None:
+            self._p1 = doc_pt
+            ang = self._compute_angle()
+            self.statusMessage.emit(f"Straighten angle: {ang:+.1f}°")
+            self.canvas.update()
+            return True
+        return False
+
+    def _compute_angle(self) -> float:
+        if self._p0 is None or self._p1 is None:
+            return 0.0
+        dx = self._p1.x() - self._p0.x()
+        dy = self._p1.y() - self._p0.y()
+        if math.hypot(dx, dy) < 5.0:
+            return 0.0
+        ang = math.degrees(math.atan2(dy, dx))
+        # Snap near-vertical lines to vertical reference, near-horizontal to horizontal
+        while ang > 45.0:
+            ang -= 90.0
+        while ang < -45.0:
+            ang += 90.0
+        return ang
+
+    def mouse_release(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if self._p0 is None or not self.canvas.controller:
+            return False
+        self._p1 = doc_pt
+        ang = self._compute_angle()
+        self._p0 = self._p1 = None
+        if abs(ang) < 0.2:
+            self.canvas.update()
+            return True
+        lyr = self.canvas.doc.active_raster()
+        if lyr and not self.canvas.doc.is_effectively_locked(lyr):
+            from lasercraft.raster.transforms import straighten
+
+            res = straighten(lyr.rendered(), ang)
+            with self.canvas.controller.edit(f"Straighten ({ang:+.1f}°)"):
+                lyr.image = res
+                lyr.mask = None
+                lyr.adjustments.clear()
+                if len(self.canvas.doc.layers) == 1:
+                    self.canvas.doc.height, self.canvas.doc.width = res.shape[:2]
+                    self.canvas.doc.selection = None
+                    lyr.x = lyr.y = 0
+            self.canvas.fit_to_screen(animate=True)
+        self.canvas.update()
+        return True
+
+    def paint_overlay(self, painter: QPainter) -> None:
+        if self._p0 is None or self._p1 is None:
+            return
+        w0 = self.canvas.doc_to_widget(self._p0)
+        w1 = self.canvas.doc_to_widget(self._p1)
+        painter.setPen(QPen(QColor(theme.current().accent), 2.0, Qt.PenStyle.DashLine))
+        painter.drawLine(w0, w1)
+        painter.setBrush(QColor(theme.current().accent))
+        painter.drawEllipse(w0, 4.0, 4.0)
+        painter.drawEllipse(w1, 4.0, 4.0)
+
+
+class PerspectiveCropTool(CanvasTool):
+    id = "perspective_crop"
+    name = "Perspective Crop"
+    icon_name = "perspective"
+    group = "raster"
+    tooltip = "Drag the 4 corner handles to correct perspective, then press Enter or Apply"
+
+    def __init__(self, canvas) -> None:
+        super().__init__(canvas)
+        self._quad: list[QPointF] = []
+        self._drag_idx: int = -1
+
+    def cursor(self):
+        return Qt.CursorShape.CrossCursor
+
+    def activate(self) -> None:
+        self._init_quad()
+        self.canvas.update()
+
+    def deactivate(self) -> None:
+        self._quad.clear()
+        self._drag_idx = -1
+
+    def _init_quad(self) -> None:
+        if not self.canvas.doc:
+            self._quad = []
+            return
+        w, h = float(self.canvas.doc.width), float(self.canvas.doc.height)
+        m = 0.08
+        self._quad = [
+            QPointF(w * m, h * m),
+            QPointF(w * (1.0 - m), h * m),
+            QPointF(w * (1.0 - m), h * (1.0 - m)),
+            QPointF(w * m, h * (1.0 - m)),
+        ]
+
+    def mouse_press(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if event.button() != Qt.MouseButton.LeftButton or not self.canvas.doc:
+            return False
+        if len(self._quad) != 4:
+            self._init_quad()
+        wpos = event.position()
+        for i, pt in enumerate(self._quad):
+            wpt = self.canvas.doc_to_widget(pt)
+            if math.hypot(wpos.x() - wpt.x(), wpos.y() - wpt.y()) <= 14.0:
+                self._drag_idx = i
+                return True
+        return False
+
+    def mouse_move(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if 0 <= self._drag_idx < len(self._quad) and self.canvas.doc:
+            x = float(np.clip(doc_pt.x(), 0, self.canvas.doc.width))
+            y = float(np.clip(doc_pt.y(), 0, self.canvas.doc.height))
+            self._quad[self._drag_idx] = QPointF(x, y)
+            self.canvas.update()
+            return True
+        return False
+
+    def mouse_release(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        self._drag_idx = -1
+        return True
+
+    def key_press(self, event: QKeyEvent) -> bool:
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.apply_perspective()
+            return True
+        if event.key() == Qt.Key.Key_Escape:
+            self._init_quad()
+            self.canvas.update()
+            return True
+        return False
+
+    def apply_perspective(self) -> None:
+        if len(self._quad) != 4 or not self.canvas.controller:
+            return
+        lyr = self.canvas.doc.active_raster()
+        if not lyr or self.canvas.doc.is_effectively_locked(lyr):
+            return
+        from lasercraft.raster.transforms import perspective_correct
+
+        src_pts = [(p.x() - lyr.x, p.y() - lyr.y) for p in self._quad]
+        res = perspective_correct(lyr.rendered(), src_pts)
+        with self.canvas.controller.edit("Perspective Crop"):
+            lyr.image = res
+            lyr.mask = None
+            lyr.adjustments.clear()
+            if len(self.canvas.doc.layers) == 1:
+                self.canvas.doc.height, self.canvas.doc.width = res.shape[:2]
+                self.canvas.doc.selection = None
+                lyr.x = lyr.y = 0
+        self._init_quad()
+        self.canvas.fit_to_screen(animate=True)
+
+    def paint_overlay(self, painter: QPainter) -> None:
+        if len(self._quad) != 4:
+            return
+        wpts = [self.canvas.doc_to_widget(p) for p in self._quad]
+        pal = theme.current()
+        painter.setPen(QPen(QColor(pal.accent), 2.0))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPolygon(QPolygonF(wpts))
+        # Subtle 3x3 perspective grid lines
+        painter.setPen(QPen(QColor(255, 255, 255, 95), 1.0))
+        for t in (1 / 3, 2 / 3):
+            top = wpts[0] * (1 - t) + wpts[1] * t
+            bot = wpts[3] * (1 - t) + wpts[2] * t
+            left = wpts[0] * (1 - t) + wpts[3] * t
+            right = wpts[1] * (1 - t) + wpts[2] * t
+            painter.drawLine(top, bot)
+            painter.drawLine(left, right)
+        for p in wpts:
+            painter.setBrush(QColor(pal.panel))
+            painter.setPen(QPen(QColor(pal.accent), 2.0))
+            painter.drawEllipse(p, 6.0, 6.0)
+
+    def build_options_widget(self) -> QWidget:
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        b_apply = QPushButton("Apply Perspective")
+        b_apply.setObjectName("Primary")
+        b_apply.clicked.connect(self.apply_perspective)
+        lay.addWidget(b_apply)
+        b_rst = QPushButton("Reset Corners")
+        b_rst.clicked.connect(lambda: (self._init_quad(), self.canvas.update()))
+        lay.addWidget(b_rst)
+        lay.addStretch(1)
+        return w
+
+
+class PencilTool(BrushTool):
+    id = "pencil"
+    name = "Pencil"
+    icon_name = "pencil"
+    shortcut = ""
+    group = "raster"
+    tooltip = "Draw crisp hard-edged strokes on the active raster layer"
+
+    def __init__(self, canvas) -> None:
+        super().__init__(canvas, eraser=False)
+        self.size = 6
+        self.hardness = 1.0
+        self.opacity = 100
+
+
+class AirbrushTool(BrushTool):
+    id = "airbrush"
+    name = "Airbrush"
+    icon_name = "airbrush"
+    shortcut = ""
+    group = "raster"
+    tooltip = "Paint soft, gradual low-opacity airbrush strokes"
+
+    def __init__(self, canvas) -> None:
+        super().__init__(canvas, eraser=False)
+        self.size = 44
+        self.hardness = 0.08
+        self.opacity = 28
+
+
+class BackgroundEraserTool(CanvasTool):
+    id = "bg_eraser"
+    name = "Background Eraser"
+    icon_name = "bg_eraser"
+    group = "raster"
+    tooltip = "Sample color on press and selectively erase matching background pixels"
+
+    def __init__(self, canvas) -> None:
+        super().__init__(canvas)
+        self.size: int = 34
+        self.tolerance: int = 38
+        self._painting = False
+        self._buf: np.ndarray | None = None
+        self._orig: np.ndarray | None = None
+        self._target_rgb: np.ndarray | None = None
+        self._last: QPointF | None = None
+
+    def cursor(self):
+        return Qt.CursorShape.CrossCursor
+
+    def deactivate(self) -> None:
+        self._painting = False
+        self._buf = self._orig = self._target_rgb = self._last = None
+
+    def mouse_press(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if event.button() != Qt.MouseButton.LeftButton or not self.canvas.doc:
+            return False
+        lyr = self.canvas.doc.active_raster()
+        if not lyr or self.canvas.doc.is_effectively_locked(lyr):
+            return False
+        lx = int(math.floor(doc_pt.x() - lyr.x))
+        ly = int(math.floor(doc_pt.y() - lyr.y))
+        if not (0 <= lx < lyr.width and 0 <= ly < lyr.height):
+            return False
+        self._orig = lyr.image
+        self._buf = lyr.image.copy()
+        self._target_rgb = lyr.image[ly, lx, :3].astype(np.float32)
+        self._painting = True
+        self._last = doc_pt
+        self._erase_dab(doc_pt, doc_pt, lyr)
+        return True
+
+    def mouse_move(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if self._painting and self._last is not None and self.canvas.doc:
+            lyr = self.canvas.doc.active_raster()
+            if lyr:
+                self._erase_dab(self._last, doc_pt, lyr)
+                self._last = doc_pt
+                return True
+        self.canvas.update()
+        return False
+
+    def mouse_release(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if not self._painting or not self.canvas.controller:
+            return False
+        self._painting = False
+        self._last = None
+        self.canvas.controller.commit("Background Eraser", structure=False)
+        self._buf = self._orig = self._target_rgb = None
+        return True
+
+    def _erase_dab(self, p1: QPointF, p2: QPointF, lyr: RasterLayer) -> None:
+        if self._buf is None or self._target_rgb is None:
+            return
+        h, w = self._buf.shape[:2]
+        rad = max(2, self.size // 2)
+        x0 = max(0, int(math.floor(min(p1.x(), p2.x()) - lyr.x - rad - 1)))
+        y0 = max(0, int(math.floor(min(p1.y(), p2.y()) - lyr.y - rad - 1)))
+        x1 = min(w, int(math.ceil(max(p1.x(), p2.x()) - lyr.x + rad + 2)))
+        y1 = min(h, int(math.ceil(max(p1.y(), p2.y()) - lyr.y + rad + 2)))
+        if x1 <= x0 or y1 <= y0:
+            return
+        roi_m = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
+        lp1 = (int(round(p1.x() - lyr.x - x0)), int(round(p1.y() - lyr.y - y0)))
+        lp2 = (int(round(p2.x() - lyr.x - x0)), int(round(p2.y() - lyr.y - y0)))
+        cv2.line(roi_m, lp1, lp2, 255, thickness=max(1, self.size), lineType=cv2.LINE_AA)
+        roi = self._buf[y0:y1, x0:x1]
+        diff = np.linalg.norm(roi[:, :, :3].astype(np.float32) - self._target_rgb[None, None, :], axis=-1)
+        tol = float(max(4, self.tolerance))
+        color_w = np.clip(1.0 - (diff - tol * 0.6) / max(1.0, tol * 0.8), 0.0, 1.0)
+        erase_f = (roi_m.astype(np.float32) / 255.0) * color_w
+        roi[:, :, 3] = np.clip(np.round(roi[:, :, 3].astype(np.float32) * (1.0 - erase_f)), 0, 255).astype(np.uint8)
+        lyr.image = self._buf
+        lyr.invalidate()
+        self.canvas.update()
+
+    def paint_overlay(self, painter: QPainter) -> None:
+        if self.canvas._cursor_doc is not None:
+            pt = self.canvas.doc_to_widget(self.canvas._cursor_doc)
+            rad = max(2.0, (self.size / 2.0) * self.canvas.zoom)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(theme.current().warning), 1.4))
+            painter.drawEllipse(pt, rad, rad)
+            painter.drawLine(QPointF(pt.x() - 4, pt.y()), QPointF(pt.x() + 4, pt.y()))
+            painter.drawLine(QPointF(pt.x(), pt.y() - 4), QPointF(pt.x(), pt.y() + 4))
+
+    def build_options_widget(self) -> QWidget:
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        lay.addWidget(QLabel("Size:"))
+        sp = QSpinBox()
+        sp.setRange(2, 250)
+        sp.setValue(self.size)
+        sp.setSuffix(" px")
+        sp.valueChanged.connect(lambda v: setattr(self, "size", v))
+        lay.addWidget(sp)
+        lay.addWidget(QLabel("Tolerance:"))
+        st = QSpinBox()
+        st.setRange(4, 180)
+        st.setValue(self.tolerance)
+        st.valueChanged.connect(lambda v: setattr(self, "tolerance", v))
+        lay.addWidget(st)
+        lay.addStretch(1)
+        return w
+
+
+class ObjectEraserTool(CanvasTool):
+    id = "obj_eraser"
+    name = "Object Eraser"
+    icon_name = "obj_eraser"
+    group = "raster"
+    tooltip = "Paint over an unwanted object to remove and fill it cleanly (inpainting)"
+
+    def __init__(self, canvas) -> None:
+        super().__init__(canvas)
+        self.size: int = 32
+        self._pts: list[QPointF] = []
+        self._painting = False
+
+    def cursor(self):
+        return Qt.CursorShape.CrossCursor
+
+    def deactivate(self) -> None:
+        self._painting = False
+        self._pts.clear()
+
+    def mouse_press(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if event.button() != Qt.MouseButton.LeftButton or not self.canvas.doc:
+            return False
+        lyr = self.canvas.doc.active_raster()
+        if not lyr or self.canvas.doc.is_effectively_locked(lyr):
+            return False
+        self._painting = True
+        self._pts = [doc_pt]
+        self.canvas.update()
+        return True
+
+    def mouse_move(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if self._painting:
+            self._pts.append(doc_pt)
+            self.canvas.update()
+            return True
+        self.canvas.update()
+        return False
+
+    def mouse_release(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if not self._painting or not self.canvas.controller:
+            return False
+        self._pts.append(doc_pt)
+        self._painting = False
+        pts = list(self._pts)
+        self._pts.clear()
+        lyr = self.canvas.doc.active_raster()
+        if lyr and not self.canvas.doc.is_effectively_locked(lyr):
+            arr = lyr.image
+            h, w = arr.shape[:2]
+            mask = np.zeros((h, w), dtype=np.uint8)
+            for i in range(len(pts)):
+                p1 = (int(round(pts[i].x() - lyr.x)), int(round(pts[i].y() - lyr.y)))
+                if i == 0:
+                    cv2.circle(mask, p1, max(2, self.size // 2), 255, -1)
+                else:
+                    p0 = (int(round(pts[i - 1].x() - lyr.x)), int(round(pts[i - 1].y() - lyr.y)))
+                    cv2.line(mask, p0, p1, 255, thickness=max(2, self.size), lineType=cv2.LINE_AA)
+            if np.any(mask):
+                bgr = cv2.cvtColor(arr[:, :, :3], cv2.COLOR_RGB2BGR)
+                repaired = cv2.inpaint(bgr, mask, max(3, min(12, self.size // 4)), cv2.INPAINT_TELEA)
+                out = arr.copy()
+                out[:, :, :3] = cv2.cvtColor(repaired, cv2.COLOR_BGR2RGB)
+                with self.canvas.controller.edit("Object Eraser", structure=False):
+                    lyr.image = out
+                    lyr.invalidate()
+        self.canvas.update()
+        return True
+
+    def paint_overlay(self, painter: QPainter) -> None:
+        pal = theme.current()
+        if len(self._pts) >= 1:
+            col = QColor(pal.danger)
+            col.setAlpha(135)
+            painter.setPen(QPen(col, max(2.0, self.size * self.canvas.zoom), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            if len(self._pts) == 1:
+                wpt = self.canvas.doc_to_widget(self._pts[0])
+                painter.drawPoint(wpt)
+            else:
+                for i in range(1, len(self._pts)):
+                    painter.drawLine(self.canvas.doc_to_widget(self._pts[i - 1]), self.canvas.doc_to_widget(self._pts[i]))
+        if self.canvas._cursor_doc is not None:
+            pt = self.canvas.doc_to_widget(self.canvas._cursor_doc)
+            rad = max(2.0, (self.size / 2.0) * self.canvas.zoom)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(pal.danger), 1.4))
+            painter.drawEllipse(pt, rad, rad)
+
+    def build_options_widget(self) -> QWidget:
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        lay.addWidget(QLabel("Size:"))
+        sp = QSpinBox()
+        sp.setRange(4, 250)
+        sp.setValue(self.size)
+        sp.setSuffix(" px")
+        sp.valueChanged.connect(lambda v: setattr(self, "size", v))
+        lay.addWidget(sp)
+        lay.addStretch(1)
+        return w
+
+
+class SpotRemovalTool(ObjectEraserTool):
+    id = "spot_heal"
+    name = "Spot Removal"
+    icon_name = "spot_heal"
+    group = "raster"
+    tooltip = "Click or dab over dust spots and blemishes to heal automatically"
+
+    def __init__(self, canvas) -> None:
+        super().__init__(canvas)
+        self.size = 18
+
+
+class CloneStampTool(CanvasTool):
+    id = "clone_stamp"
+    name = "Clone Stamp"
+    icon_name = "clone_stamp"
+    shortcut = "S"
+    group = "raster"
+    tooltip = "Alt+Click to set clone source, then paint to duplicate texture (S)"
+
+    def __init__(self, canvas) -> None:
+        super().__init__(canvas)
+        self.size: int = 28
+        self.opacity: int = 100
+        self._source: QPointF | None = None
+        self._offset: QPointF | None = None
+        self._painting = False
+        self._buf: np.ndarray | None = None
+        self._src_snapshot: np.ndarray | None = None
+        self._last: QPointF | None = None
+
+    def cursor(self):
+        return Qt.CursorShape.CrossCursor
+
+    def deactivate(self) -> None:
+        self._painting = False
+        self._buf = self._src_snapshot = self._last = None
+
+    def mouse_press(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if event.button() != Qt.MouseButton.LeftButton or not self.canvas.doc:
+            return False
+        if event.modifiers() & Qt.KeyboardModifier.AltModifier:
+            self._source = QPointF(doc_pt)
+            self._offset = None
+            self.statusMessage.emit(f"Clone source set at ({int(doc_pt.x())}, {int(doc_pt.y())})")
+            self.canvas.update()
+            return True
+        if self._source is None:
+            self.statusMessage.emit("Hold Alt and click to set Clone Stamp source first.")
+            return False
+        lyr = self.canvas.doc.active_raster()
+        if not lyr or self.canvas.doc.is_effectively_locked(lyr):
+            return False
+        self._src_snapshot = lyr.image.copy()
+        self._buf = lyr.image.copy()
+        self._offset = self._source - doc_pt
+        self._painting = True
+        self._last = doc_pt
+        self._stamp_at(doc_pt, lyr)
+        return True
+
+    def mouse_move(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if self._painting and self._last is not None and self.canvas.doc:
+            lyr = self.canvas.doc.active_raster()
+            if lyr:
+                dist = math.hypot(doc_pt.x() - self._last.x(), doc_pt.y() - self._last.y())
+                step = max(2.0, self.size * 0.22)
+                n = max(1, int(math.ceil(dist / step)))
+                for i in range(1, n + 1):
+                    t = i / n
+                    pt = QPointF(self._last.x() + (doc_pt.x() - self._last.x()) * t,
+                                 self._last.y() + (doc_pt.y() - self._last.y()) * t)
+                    self._stamp_at(pt, lyr)
+                self._last = doc_pt
+                self.canvas.update()
+                return True
+        self.canvas.update()
+        return False
+
+    def mouse_release(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if not self._painting or not self.canvas.controller:
+            return False
+        self._painting = False
+        self._last = None
+        self.canvas.controller.commit("Clone Stamp", structure=False)
+        self._buf = self._src_snapshot = None
+        return True
+
+    def _stamp_at(self, dst_doc: QPointF, lyr: RasterLayer) -> None:
+        if self._buf is None or self._src_snapshot is None or self._offset is None:
+            return
+        h, w = self._buf.shape[:2]
+        rad = max(2, self.size // 2)
+        dx = int(round(dst_doc.x() - lyr.x))
+        dy = int(round(dst_doc.y() - lyr.y))
+        sx = int(round(dst_doc.x() + self._offset.x() - lyr.x))
+        sy = int(round(dst_doc.y() + self._offset.y() - lyr.y))
+        x0 = max(-rad, -dx, -sx)
+        y0 = max(-rad, -dy, -sy)
+        x1 = min(rad + 1, w - dx, w - sx)
+        y1 = min(rad + 1, h - dy, h - sy)
+        if x1 <= x0 or y1 <= y0:
+            return
+        yy, xx = np.mgrid[y0:y1, x0:x1].astype(np.float32)
+        r = np.hypot(xx, yy) / max(1.0, float(rad))
+        w_mask = np.clip(1.0 - np.clip((r - 0.55) / 0.45, 0.0, 1.0), 0.0, 1.0) * (self.opacity / 100.0)
+        w3 = w_mask[:, :, None]
+        src_patch = self._src_snapshot[sy + y0 : sy + y1, sx + x0 : sx + x1].astype(np.float32)
+        dst_patch = self._buf[dy + y0 : dy + y1, dx + x0 : dx + x1].astype(np.float32)
+        blended = src_patch * w3 + dst_patch * (1.0 - w3)
+        self._buf[dy + y0 : dy + y1, dx + x0 : dx + x1] = np.clip(np.round(blended), 0, 255).astype(np.uint8)
+        lyr.image = self._buf
+        lyr.invalidate()
+
+    def paint_overlay(self, painter: QPainter) -> None:
+        pal = theme.current()
+        if self._source is not None:
+            sp = self._source
+            if self._painting and self._offset is not None and self.canvas._cursor_doc is not None:
+                sp = self.canvas._cursor_doc + self._offset
+            wsp = self.canvas.doc_to_widget(sp)
+            painter.setPen(QPen(QColor(pal.accent), 1.6))
+            painter.drawLine(QPointF(wsp.x() - 7, wsp.y()), QPointF(wsp.x() + 7, wsp.y()))
+            painter.drawLine(QPointF(wsp.x(), wsp.y() - 7), QPointF(wsp.x(), wsp.y() + 7))
+        if self.canvas._cursor_doc is not None:
+            pt = self.canvas.doc_to_widget(self.canvas._cursor_doc)
+            rad = max(2.0, (self.size / 2.0) * self.canvas.zoom)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(pal.accent_secondary), 1.4))
+            painter.drawEllipse(pt, rad, rad)
+
+    def build_options_widget(self) -> QWidget:
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        lay.addWidget(QLabel("Size:"))
+        sp = QSpinBox()
+        sp.setRange(4, 250)
+        sp.setValue(self.size)
+        sp.setSuffix(" px")
+        sp.valueChanged.connect(lambda v: setattr(self, "size", v))
+        lay.addWidget(sp)
+        lay.addWidget(QLabel("Opacity:"))
+        op = QSpinBox()
+        op.setRange(10, 100)
+        op.setValue(self.opacity)
+        op.setSuffix("%")
+        op.valueChanged.connect(lambda v: setattr(self, "opacity", v))
+        lay.addWidget(op)
+        lay.addWidget(QLabel("Alt+Click = set source"))
+        lay.addStretch(1)
+        return w
+
+
+class HealingBrushTool(CloneStampTool):
+    id = "healing_brush"
+    name = "Healing Brush"
+    icon_name = "healing"
+    shortcut = "J"
+    group = "raster"
+    tooltip = "Alt+Click source, then paint to seamlessly blend texture and tone (J)"
+
+    def mouse_release(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if not self._painting or not self.canvas.controller:
+            return False
+        self._painting = False
+        self._last = None
+        lyr = self.canvas.doc.active_raster()
+        if lyr and self._buf is not None and self._src_snapshot is not None:
+            diff_mask = (np.max(np.abs(self._buf.astype(np.int16) - self._src_snapshot.astype(np.int16)), axis=-1) > 1).astype(np.uint8) * 255
+            ys, xs = np.nonzero(diff_mask)
+            if len(xs) > 12:
+                try:
+                    cx = int(np.clip(round(xs.mean()), 1, self._buf.shape[1] - 2))
+                    cy = int(np.clip(round(ys.mean()), 1, self._buf.shape[0] - 2))
+                    src_bgr = cv2.cvtColor(self._buf[:, :, :3], cv2.COLOR_RGB2BGR)
+                    dst_bgr = cv2.cvtColor(self._src_snapshot[:, :, :3], cv2.COLOR_RGB2BGR)
+                    blended = cv2.seamlessClone(src_bgr, dst_bgr, diff_mask, (cx, cy), cv2.NORMAL_CLONE)
+                    out = self._buf.copy()
+                    out[:, :, :3] = cv2.cvtColor(blended, cv2.COLOR_BGR2RGB)
+                    lyr.image = out
+                    lyr.invalidate()
+                except Exception:
+                    pass
+        self.canvas.controller.commit("Healing Brush", structure=False)
+        self._buf = self._src_snapshot = None
+        self.canvas.update()
+        return True
+
+
+class RotateCanvasTool(CanvasTool):
+    id = "rotate_canvas"
+    name = "Rotate Canvas View"
+    icon_name = "rotate_view"
+    shortcut = ""
+    group = "general"
+    tooltip = "Drag to rotate canvas view preview (double-click to reset to 0°)"
+
+    def __init__(self, canvas) -> None:
+        super().__init__(canvas)
+        self._dragging = False
+        self._start_ang = 0.0
+        self._orig_rot = 0.0
+
+    def cursor(self):
+        return Qt.CursorShape.OpenHandCursor
+
+    def deactivate(self) -> None:
+        self._dragging = False
+
+    def mouse_press(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if event.button() == Qt.MouseButton.LeftButton and self.canvas.doc:
+            c = self.canvas._doc_center_widget()
+            pos = event.position()
+            self._start_ang = math.degrees(math.atan2(pos.y() - c.y(), pos.x() - c.x()))
+            self._orig_rot = self.canvas.view_rotation
+            self._dragging = True
+            return True
+        return False
+
+    def mouse_move(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if self._dragging and self.canvas.doc:
+            c = self.canvas._doc_center_widget()
+            pos = event.position()
+            ang = math.degrees(math.atan2(pos.y() - c.y(), pos.x() - c.x()))
+            rot = self._orig_rot + (ang - self._start_ang)
+            if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                rot = round(rot / 15.0) * 15.0
+            self.canvas.set_view_rotation(rot)
+            self.statusMessage.emit(f"Canvas View Rotation: {self.canvas.view_rotation:+.1f}° (double-click to reset)")
+            return True
+        return False
+
+    def mouse_release(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        self._dragging = False
+        return True
+
+    def mouse_double_click(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        self.canvas.reset_view_rotation()
+        self.statusMessage.emit("Canvas View Rotation reset to 0°")
+        return True
+
+    def build_options_widget(self) -> QWidget:
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        b_rst = QPushButton("Reset View 0°")
+        b_rst.clicked.connect(self.canvas.reset_view_rotation)
+        lay.addWidget(b_rst)
+        lay.addStretch(1)
+        return w
