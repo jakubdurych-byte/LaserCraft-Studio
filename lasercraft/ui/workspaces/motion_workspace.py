@@ -353,7 +353,7 @@ class MotionWorkspace(QWidget):
         tbl.addWidget(vdivider(16))
 
         self.cmb_fps = combo([("15 fps", 15.0), ("24 fps", 24.0), ("30 fps", 30.0), ("60 fps", 60.0)], 24.0, self._on_comp_settings)
-        self.cmb_fps.setFixedWidth(78)
+        self.cmb_fps.setFixedWidth(92)
         tbl.addWidget(self.cmb_fps)
 
         self.sp_duration = QDoubleSpinBox()
@@ -386,8 +386,9 @@ class MotionWorkspace(QWidget):
         insp_scroll = QScrollArea()
         insp_scroll.setObjectName("InspectorPane")
         insp_scroll.setWidgetResizable(True)
+        insp_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         insp_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        insp_scroll.setMinimumWidth(268)
+        insp_scroll.setMinimumWidth(284)
         insp_scroll.setMaximumWidth(380)
 
         insp_body = QWidget()

@@ -125,16 +125,20 @@ class LaserOperationsWidget(QWidget):
         row_mat.addWidget(self.cmb_material, 1)
         lay.addLayout(row_mat)
 
-        # Quick Assign Selected Shape(s) to Cut / Score / Engrave / Mark
-        assign_row = QHBoxLayout()
-        assign_row.setContentsMargins(0, 0, 0, 0)
-        assign_row.setSpacing(3)
-        for op_key, (op_label, op_col) in OPERATION_TYPES.items():
+        # Quick Assign Selected Shape(s) to Cut / Score / Engrave / Mark (clean 2x2 grid — zero clipping)
+        assign_top = QHBoxLayout()
+        assign_top.setContentsMargins(0, 0, 0, 0)
+        assign_top.setSpacing(4)
+        assign_bot = QHBoxLayout()
+        assign_bot.setContentsMargins(0, 0, 0, 0)
+        assign_bot.setSpacing(4)
+        for idx, (op_key, (op_label, op_col)) in enumerate(OPERATION_TYPES.items()):
             b = button(op_label, on_click=lambda k=op_key: self._assign_selected(k))
             b.setIcon(_color_swatch_icon(op_col))
             b.setToolTip(f"Assign selected vector shapes to {op_label} ({op_col})")
-            assign_row.addWidget(b)
-        lay.addLayout(assign_row)
+            (assign_top if idx < 2 else assign_bot).addWidget(b)
+        lay.addLayout(assign_top)
+        lay.addLayout(assign_bot)
 
         # Operations list
         self.op_list = QListWidget()
@@ -156,18 +160,24 @@ class LaserOperationsWidget(QWidget):
         ed_lay.addLayout(hbox(self.cmb_op_type, self.chk_op_out, spacing=6))
 
         self.sp_power = QSpinBox()
+        self.sp_power.setObjectName("CleanSpin")
         self.sp_power.setRange(1, 100)
         self.sp_power.setSuffix("%")
+        self.sp_power.setFixedWidth(50)
         self.sp_power.valueChanged.connect(self._on_edit_op)
 
         self.sp_speed = QSpinBox()
+        self.sp_speed.setObjectName("CleanSpin")
         self.sp_speed.setRange(1, 1000)
         self.sp_speed.setSuffix(" mm/s")
+        self.sp_speed.setFixedWidth(78)
         self.sp_speed.valueChanged.connect(self._on_edit_op)
 
         self.sp_passes = QSpinBox()
+        self.sp_passes.setObjectName("CleanSpin")
         self.sp_passes.setRange(1, 20)
         self.sp_passes.setSuffix("×")
+        self.sp_passes.setFixedWidth(40)
         self.sp_passes.valueChanged.connect(self._on_edit_op)
 
         ed_lay.addLayout(hbox(QLabel("Pwr"), self.sp_power, QLabel("Spd"), self.sp_speed, self.sp_passes, spacing=4))

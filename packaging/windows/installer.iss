@@ -3,7 +3,7 @@
 
 #define MyAppName "LaserCraft Studio"
 #ifndef MyAppVersion
-  #define MyAppVersion "2.7.0"
+  #define MyAppVersion "3.0.0"
 #endif
 #define MyAppPublisher "LaserCraft Studio"
 #define MyAppExeName "LaserCraftStudio.exe"

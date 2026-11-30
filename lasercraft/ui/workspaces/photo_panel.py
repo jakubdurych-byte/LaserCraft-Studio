@@ -126,7 +126,7 @@ class HistogramWidget(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        p.setBrush(QColor(pal.input_bg))
+        p.setBrush(QColor(pal.field))
         p.setPen(QPen(QColor(pal.border), 1.0))
         p.drawRoundedRect(r, 6, 6)
 
@@ -266,7 +266,7 @@ class ToneCurveWidget(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         outer = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        p.setBrush(QColor(pal.input_bg))
+        p.setBrush(QColor(pal.field))
         p.setPen(QPen(QColor(pal.border), 1.0))
         p.drawRoundedRect(outer, 6, 6)
 

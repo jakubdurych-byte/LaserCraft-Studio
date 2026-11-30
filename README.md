@@ -1,6 +1,6 @@
-# LaserCraft Studio 2.7.0
+# LaserCraft Studio 3.0.0
 
-A modern, highly customizable, offline-first desktop graphics, image processing, vector design, and laser preparation studio built with Python & PyQt6.
+A modern, modular, offline-first creative suite for **Photo Grading, Raster Editing, Vector Design, Tracing, Laser Fabrication, Motion Graphics, Video Editing, and Multi-Format Export** built with Python & PyQt6.
 
 > **Official Launch Trailer:** [LaserCraft_Studio_2.2_Trailer.mp4](LaserCraft_Studio_2.2_Trailer.mp4) (1080p 60fps showcase)
 
@@ -49,8 +49,11 @@ Produces `dist/LaserCraftStudio/LaserCraftStudio` and `dist/LaserCraftStudio-2.0
 
 ## Architecture
 
-- **`lasercraft/core/`** — Multi-layer `Document` model (raster, vector, group layers, blend modes, masks, guides), immutable-array snapshot `History` (undo/redo), `DocumentController`, `TaskManager` (background `QThreadPool` with progress & cancellation), QPainter compositor, and native `.lcproj` ZIP project format with autosave & crash recovery.
-- **`lasercraft/io/`** — Multi-format converter & importer/exporter: PNG, JPG/JPEG, WebP, AVIF, BMP, TIFF, GIF, ICO, SVG, PDF, and camera RAW (`.dng`, `.cr2`, `.nef`, `.arw`, etc. via `rawpy`), with resize presets, metadata preservation/stripping, ICC color profiles, naming templates, and live export size preview.
+- **`lasercraft/core/`** — Unified multi-layer `Document` model (raster, vector, group layers, blend modes, masks, guides, motion & video project data), immutable-array snapshot `History` (undo/redo), `DocumentController`, `TaskManager` (background `QThreadPool` with progress & cancellation), QPainter compositor, and native `.lcproj` v2 ZIP project format with autosave & crash recovery.
+- **`lasercraft/io/`** — Multi-format converter & importer/exporter: PNG, JPG/JPEG, WebP, AVIF, BMP, TIFF/TIF, GIF, ICO, PSD (read), SVG, vector-preserving PDF (`QPdfWriter`), ASCII DXF (import & export), EPS 3.0, and camera RAW (`.dng`, `.cr2`, `.nef`, `.arw`, etc. via `rawpy`), with presets, resize options, metadata/ICC profile controls, honest codec capability reporting, and live export size preview.
+- **`lasercraft/motion/`** — Keyframe animation engine with 6 easing curves (`linear`, `ease_in`, `ease_out`, `ease_in_out`, `bounce_out`, `hold`), animated layer transforms, blur, typewriter text reveal, entrance/exit transitions, motion paths, and Animated GIF / Animated WebP / PNG Sequence / MP4 / WebM exporters.
+- **`lasercraft/video/`** — Multi-track video & audio timeline engine with `ffprobe`/OpenCV media probing, audio waveform peaks, cached frame decoding, clip splitting/trimming/moving, transitions, speed, color correction, title & image overlays, clip keyframes, and MP4 / MOV / WebM rendering with FFmpeg audio mixing (plus OpenCV fallback).
+- **`lasercraft/ui/workspaces/`** — 8 modular Creative Suite modes (**Photo** | **Raster** | **Vector** | **Trace** | **Laser** | **Motion** | **Video** | **Export**) with responsive top mode switcher, quick previous-mode return, cross-workspace `Send to...` handoffs, per-mode layout memory, Photoshop-style grouped tool flyouts with persistent last-used tool, Lightroom-inspired Photo Histogram/Curve/Presets/Lens Correction, color-coded Laser Operations & Material Presets, After Effects-inspired Motion Timeline, DaVinci Resolve-inspired Video Timeline, and dedicated Export Studio.
 - **`lasercraft/raster/`** —
   - `adjustments.py`: 17 non-destructive raster adjustments (brightness, contrast, exposure, gamma, saturation, vibrance, hue, temperature, tint, shadows/highlights, levels, curves, color balance, selective color, sharpen, Gaussian/motion blur, noise reduction, grain, vignette, threshold, posterize, grayscale, sepia, invert).
   - `transforms.py`: crop, 90° & arbitrary rotation, straighten (auto-crop), flip, resize, 4-point perspective correction, auto-trim.

@@ -470,12 +470,13 @@ class VideoWorkspace(QWidget):
         insp_scroll = QScrollArea()
         insp_scroll.setObjectName("InspectorPane")
         insp_scroll.setWidgetResizable(True)
+        insp_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         insp_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        insp_scroll.setMinimumWidth(260)
-        insp_scroll.setMaximumWidth(350)
+        insp_scroll.setMinimumWidth(292)
+        insp_scroll.setMaximumWidth(370)
         insp_body = QWidget()
         ilay = QVBoxLayout(insp_body)
-        ilay.setContentsMargins(10, 10, 10, 10)
+        ilay.setContentsMargins(8, 8, 8, 8)
         ilay.setSpacing(8)
 
         self.lbl_clip_title = section_title("No Clip Selected")
@@ -578,7 +579,7 @@ class VideoWorkspace(QWidget):
         top_split.setStretchFactor(0, 0)
         top_split.setStretchFactor(1, 1)
         top_split.setStretchFactor(2, 0)
-        top_split.setSizes([225, 760, 290])
+        top_split.setSizes([220, 730, 318])
         vsplit.addWidget(top_split)
 
         # ==================== Bottom: Multi-Track Timeline ====================
@@ -693,7 +694,8 @@ class VideoWorkspace(QWidget):
         asset = probe_media(out_path)
         asset.name = f"{self.ctrl.doc.name} (Graphic)"
         self.project.add_asset(asset)
-        track = min(1, len(self.project.video_tracks) - 1)
+        has_v1 = any(c.track_index == 0 for c in self.project.video_clips)
+        track = min(1, len(self.project.video_tracks) - 1) if has_v1 else 0
         clip = self.add_asset_to_timeline(asset.id, track_index=track)
         return clip if isinstance(clip, VideoClip) else None
 
