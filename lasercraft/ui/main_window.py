@@ -108,6 +108,7 @@ from lasercraft.ui.tools.vector_tools import (
 from lasercraft.ui.widgets.common import button, tool_button, vdivider
 from lasercraft.ui.workspaces import MODE_BY_ID, WORKSPACE_MODES, WorkspaceModeBar, resolve_mode_id
 from lasercraft.ui.workspaces.export_workspace import ExportWorkspace
+from lasercraft.ui.workspaces.motion_workspace import MotionWorkspace
 from lasercraft.ui.workspaces.photo_panel import PhotoPanel
 from lasercraft.vector.model import EllipseShape, RectShape, StarShape, Style, TextShape
 
@@ -430,12 +431,9 @@ class LaserCraftWindow(QMainWindow):
         self.batch_workspace.backRequested.connect(lambda: self.switch_workspace("raster" if self.controllers else "home"))
         self.main_stack.addWidget(self.batch_workspace)
 
-        # Page 4: Motion Graphics Workspace (expanded in Phase 3)
-        self.motion_workspace = self._build_mode_placeholder(
-            "Motion Studio",
-            "Keyframe animation, composition timeline, motion paths, easing & animated GIF / WebP / video export.",
-            "mode_motion",
-        )
+        # Page 4: After Effects-inspired Motion Graphics Workspace
+        self.motion_workspace = MotionWorkspace(self.tasks)
+        self.motion_workspace.exported.connect(lambda p: self.toasts.show_toast("Animation Exported", os.path.basename(p), "success"))
         self.main_stack.addWidget(self.motion_workspace)
 
         # Page 5: Video Editing Workspace (expanded in Phase 4)
@@ -871,6 +869,9 @@ class LaserCraftWindow(QMainWindow):
         prev_wid = self._workspace_id
         prev_mode = self._active_mode if prev_wid != "home" else None
 
+        if prev_wid == "motion" and wid != "motion" and hasattr(self, "motion_workspace"):
+            self.motion_workspace.stop_play()
+
         if prev_mode in ("photo", "raster", "vector", "trace", "laser"):
             self._save_mode_layout(prev_mode)
 
@@ -915,6 +916,7 @@ class LaserCraftWindow(QMainWindow):
             self._sync_top_bar_context()
             return
         if wid == "motion":
+            self.motion_workspace.set_controller(self.active_controller)
             self.main_stack.setCurrentIndex(4)
             self._sync_top_bar_context()
             return
@@ -1502,6 +1504,8 @@ class LaserCraftWindow(QMainWindow):
         ):
             panel.set_controller(ctrl)
         self.convert_workspace.set_controller(ctrl)
+        if hasattr(self, "motion_workspace") and self._workspace_id == "motion":
+            self.motion_workspace.set_controller(ctrl)
         self._sync_undo_redo()
         self._sync_save_status()
         self.lbl_cursor.setText("")
@@ -2058,6 +2062,8 @@ class LaserCraftWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         if hasattr(self, "_autosave_timer"):
             self._autosave_timer.stop()
+        if hasattr(self, "motion_workspace"):
+            self.motion_workspace.stop_play()
 
         for ctrl in list(self.controllers):
             if ctrl.dirty:

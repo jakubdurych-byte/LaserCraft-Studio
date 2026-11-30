@@ -1,6 +1,6 @@
 pkgbase = lasercraft-studio-bin
 	pkgdesc = Professional graphics, raster, vector & laser preparation suite (standalone binary)
-	pkgver = 2.5.0
+	pkgver = 2.6.0
 	pkgrel = 1
 	url = https://github.com/jakubdurych-byte/LaserCraft-Studio
 	arch = x86_64
@@ -21,7 +21,7 @@ pkgbase = lasercraft-studio-bin
 	conflicts = lasercraft-studio-git
 	options = !strip
 	options = !debug
-	source = LaserCraftStudio-2.5.0-linux-x86_64.tar.gz::https://github.com/jakubdurych-byte/LaserCraft-Studio/releases/download/v2.5.0/LaserCraftStudio-2.5.0-linux-x86_64.tar.gz
+	source = LaserCraftStudio-2.6.0-linux-x86_64.tar.gz::https://github.com/jakubdurych-byte/LaserCraft-Studio/releases/download/v2.6.0/LaserCraftStudio-2.6.0-linux-x86_64.tar.gz
 	source = lasercraft-studio.desktop
 	source = lasercraft-studio.xml
 	sha256sums = SKIP
