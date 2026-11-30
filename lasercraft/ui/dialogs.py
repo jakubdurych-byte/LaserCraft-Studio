@@ -148,6 +148,7 @@ class ExportDialog(QDialog):
         default_dir: str,
         metadata: dict | None = None,
         svg_content: str | None = None,
+        vector_layers: list | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -158,6 +159,7 @@ class ExportDialog(QDialog):
         self._default_dir = default_dir
         self._metadata = metadata or {}
         self._svg_content = svg_content
+        self._vector_layers = vector_layers
         self.exported_path: str | None = None
 
         outer = QVBoxLayout(self)
@@ -321,6 +323,7 @@ class ExportDialog(QDialog):
                 opts,
                 self._metadata,
                 svg_content=self._svg_content if opts.format == "SVG" else None,
+                vector_layers=self._vector_layers,
             )
             self._show_rgba(decoded)
             self.lbl_info.setText(f"Estimated size: {nbytes / 1024:.1f} KB  •  {decoded.shape[1]} × {decoded.shape[0]} px")
@@ -331,7 +334,10 @@ class ExportDialog(QDialog):
         opts = self.options()
         spec = FORMAT_BY_CODE[opts.format]
         try:
-            tw, th = compute_target_size(self._rgba.shape[1], self._rgba.shape[0], opts)
+            if opts.resize_enabled:
+                tw, th = compute_target_size(self._rgba.shape[1], self._rgba.shape[0], opts.width, opts.height, opts.keep_aspect)
+            else:
+                tw, th = self._rgba.shape[1], self._rgba.shape[0]
             fname = format_output_name(opts.naming_template, self._stem, opts.format, tw, th)
         except Exception as exc:
             QMessageBox.critical(self, "Invalid Filename Template", str(exc))
@@ -343,7 +349,14 @@ class ExportDialog(QDialog):
         if not out_path.lower().endswith(spec.ext):
             out_path += spec.ext
         try:
-            export_image(self._rgba, out_path, opts, metadata=self._metadata, svg_content=self._svg_content if opts.format == "SVG" else None)
+            export_image(
+                self._rgba,
+                out_path,
+                opts,
+                metadata=self._metadata,
+                svg_content=self._svg_content if opts.format == "SVG" else None,
+                vector_layers=self._vector_layers,
+            )
             self.exported_path = out_path
             self.accept()
         except Exception as exc:

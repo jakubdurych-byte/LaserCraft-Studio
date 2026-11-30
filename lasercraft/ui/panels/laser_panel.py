@@ -39,8 +39,9 @@ class LaserPanel(PanelPage):
 
         s_opt.addWidget(button("Optimize Paths", "optimize", self._run_optimize, primary=True))
         s_opt.addLayout(hbox(
-            button("Check Geometry", "warning", self._run_validate),
-            button("Export SVG", "export", self._export_laser_svg),
+            button("Check", "warning", self._run_validate),
+            button("SVG", "export", self._export_laser_svg),
+            button("DXF", "export", self._export_laser_dxf),
             spacing=5,
         ))
 
@@ -264,6 +265,29 @@ class LaserPanel(PanelPage):
             self.lbl_summary.setText(f"Exported: {path}")
         except OSError as exc:
             QMessageBox.warning(self, "Export Failed", f"Could not write laser SVG:\n{exc}")
+
+    def _export_laser_dxf(self) -> None:
+        if not self.ctrl:
+            return
+        layers = self._vector_layers(unlocked_only=False)
+        if not layers:
+            QMessageBox.information(self, "No Vector Layers", "Create or trace at least one vector layer first.")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Export Laser-Ready DXF", "laser_design.dxf", "DXF Files (*.dxf)")
+        if not path:
+            return
+        if not path.lower().endswith(".dxf"):
+            path += ".dxf"
+        from lasercraft.laser.optimizer import LASER_PRESETS
+        from lasercraft.vector.exporters import export_dxf
+
+        preset = LASER_PRESETS.get(self.cmb_preset.currentData())
+        dpi = preset.dpi if preset else float(self.ctrl.doc.dpi)
+        try:
+            export_dxf(path, self.ctrl.doc.width, self.ctrl.doc.height, layers, dpi=dpi)
+            self.lbl_summary.setText(f"Exported DXF: {path}")
+        except OSError as exc:
+            QMessageBox.warning(self, "Export Failed", f"Could not write laser DXF:\n{exc}")
 
     def _run_raster_prep(self) -> None:
         if not self.ctrl:

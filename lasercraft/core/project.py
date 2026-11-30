@@ -19,7 +19,7 @@ from .document import AdjustmentEntry, Document, GroupLayer, Guide, Layer, Raste
 from .paths import user_config_dir
 from lasercraft.vector.model import shape_from_dict, shape_to_dict
 
-PROJECT_VERSION = 1
+PROJECT_VERSION = 2
 
 
 def _json_safe(value: Any) -> Any:
@@ -153,6 +153,9 @@ def save_project(doc: Document, path: str, include_thumbnail: bool = True) -> No
                 "guides": [{"orientation": g.orientation, "position": float(g.position)} for g in doc.guides],
                 "source_path": doc.source_path,
                 "settings": _json_safe(doc.settings),
+                "active_mode": str(getattr(doc, "active_mode", "raster") or "raster"),
+                "motion_data": _json_safe(getattr(doc, "motion_data", {}) or {}),
+                "video_data": _json_safe(getattr(doc, "video_data", {}) or {}),
                 "saved_at": time.time(),
                 "layers": [_layer_to_dict(layer, zf, counter) for layer in doc.layers],
             }
@@ -216,6 +219,9 @@ def load_project(path: str) -> Document:
         doc.guides = [Guide(str(g["orientation"]), float(g["position"])) for g in manifest.get("guides", [])]
         doc.source_path = manifest.get("source_path")
         doc.settings = dict(manifest.get("settings", {}))
+        doc.active_mode = str(manifest.get("active_mode", "raster") or "raster")
+        doc.motion_data = dict(manifest.get("motion_data", {})) if isinstance(manifest.get("motion_data"), dict) else {}
+        doc.video_data = dict(manifest.get("video_data", {})) if isinstance(manifest.get("video_data"), dict) else {}
         doc.layers = [_layer_from_dict(ld, zf) for ld in manifest.get("layers", [])]
         doc.active_id = manifest.get("active_id")
         if doc.active_id and doc.get(doc.active_id) is None:

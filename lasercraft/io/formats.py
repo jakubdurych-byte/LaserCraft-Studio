@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import os
 import re
+import shutil
 import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -24,10 +26,10 @@ RAW_EXTENSIONS = {
 }
 
 RASTER_EXTENSIONS = {
-    ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff", ".tif", ".gif", ".ico", ".avif",
+    ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff", ".tif", ".gif", ".ico", ".avif", ".psd",
 }
 
-VECTOR_EXTENSIONS = {".svg"}
+VECTOR_EXTENSIONS = {".svg", ".dxf"}
 
 SUPPORTED_INPUT_EXTENSIONS = RASTER_EXTENSIONS | VECTOR_EXTENSIONS | RAW_EXTENSIONS
 
@@ -47,6 +49,49 @@ def raw_supported() -> bool:
         return False
 
 
+def heif_supported() -> bool:
+    try:
+        import pillow_heif  # noqa: F401
+        return True
+    except Exception:
+        return ".heic" in Image.registered_extensions()
+
+
+def jxl_supported() -> bool:
+    try:
+        import pillow_jxl  # noqa: F401
+        return True
+    except Exception:
+        return ".jxl" in Image.registered_extensions()
+
+
+def psd_layered_supported() -> bool:
+    try:
+        import psd_tools  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def ffmpeg_supported() -> bool:
+    return shutil.which("ffmpeg") is not None
+
+
+def format_capabilities() -> dict[str, dict[str, Any]]:
+    """Honest runtime report of format & codec availability on this machine."""
+    return {
+        "PNG / JPG / WebP / BMP / TIFF / GIF / ICO": {"read": True, "write": True, "note": "Built-in"},
+        "AVIF": {"read": avif_supported(), "write": avif_supported(), "note": "Built-in Pillow AVIF" if avif_supported() else "Requires AVIF codec"},
+        "RAW (DNG / CR2 / NEF / ARW)": {"read": raw_supported(), "write": False, "note": "rawpy" if raw_supported() else "Install rawpy"},
+        "PSD (Photoshop)": {"read": True, "write": False, "note": "Layered via psd-tools" if psd_layered_supported() else "Composite import via Pillow"},
+        "HEIC / HEIF": {"read": heif_supported(), "write": heif_supported(), "note": "pillow-heif" if heif_supported() else "Optional (install pillow-heif)"},
+        "JPEG XL (JXL)": {"read": jxl_supported(), "write": jxl_supported(), "note": "pillow-jxl" if jxl_supported() else "Optional (install pillow-jxl-plugin)"},
+        "SVG / PDF / DXF / EPS (Vector)": {"read": True, "write": True, "note": "Native vector engine"},
+        "Animated GIF / WebP / PNG Seq": {"read": True, "write": True, "note": "Built-in"},
+        "Video (MP4 / MOV / WebM)": {"read": True, "write": ffmpeg_supported(), "note": "FFmpeg detected" if ffmpeg_supported() else "OpenCV MP4 fallback (install ffmpeg for H.264/WebM/audio)"},
+    }
+
+
 @dataclass(frozen=True)
 class FormatSpec:
     code: str
@@ -56,19 +101,22 @@ class FormatSpec:
     supports_quality: bool
     supports_metadata: bool
     vector: bool = False
+    category: str = "raster"
 
 
 EXPORT_FORMATS: list[FormatSpec] = [
-    FormatSpec("PNG", ".png", "PNG — Lossless with Transparency", True, False, True),
-    FormatSpec("JPG", ".jpg", "JPEG — Compact Photo", False, True, True),
-    FormatSpec("WEBP", ".webp", "WebP — Modern Web Compression", True, True, True),
-    FormatSpec("AVIF", ".avif", "AVIF — Next-Gen High Compression", True, True, True),
-    FormatSpec("BMP", ".bmp", "BMP — Uncompressed Bitmap", False, False, False),
-    FormatSpec("TIFF", ".tiff", "TIFF — Print & Archival", True, False, True),
-    FormatSpec("GIF", ".gif", "GIF — Indexed Palette", True, False, False),
-    FormatSpec("ICO", ".ico", "ICO — Multi-Resolution Icon", True, False, False),
-    FormatSpec("SVG", ".svg", "SVG — Scalable Vector / Laser Ready", True, False, False, vector=True),
-    FormatSpec("PDF", ".pdf", "PDF — Printable Document", False, False, False),
+    FormatSpec("PNG", ".png", "PNG — Lossless with Transparency", True, False, True, category="raster"),
+    FormatSpec("JPG", ".jpg", "JPEG — Compact Photo", False, True, True, category="raster"),
+    FormatSpec("WEBP", ".webp", "WebP — Modern Web Compression", True, True, True, category="raster"),
+    FormatSpec("AVIF", ".avif", "AVIF — Next-Gen High Compression", True, True, True, category="raster"),
+    FormatSpec("BMP", ".bmp", "BMP — Uncompressed Bitmap", False, False, False, category="raster"),
+    FormatSpec("TIFF", ".tiff", "TIFF — Print & Archival", True, False, True, category="raster"),
+    FormatSpec("GIF", ".gif", "GIF — Indexed Palette", True, False, False, category="raster"),
+    FormatSpec("ICO", ".ico", "ICO — Multi-Resolution Icon", True, False, False, category="raster"),
+    FormatSpec("SVG", ".svg", "SVG — Scalable Vector / Laser Ready", True, False, False, vector=True, category="vector"),
+    FormatSpec("PDF", ".pdf", "PDF — Printable Vector & Document", False, False, False, vector=True, category="vector"),
+    FormatSpec("DXF", ".dxf", "DXF — CAD & Laser Cutter Paths (mm)", False, False, False, vector=True, category="vector"),
+    FormatSpec("EPS", ".eps", "EPS — Encapsulated PostScript Vector", False, False, False, vector=True, category="vector"),
 ]
 
 FORMAT_BY_CODE: dict[str, FormatSpec] = {f.code: f for f in EXPORT_FORMATS}
@@ -103,16 +151,26 @@ class ExportOptions:
     dpi: int = 300
     ico_sizes: list[int] = field(default_factory=lambda: [16, 32, 48, 64, 128, 256])
     naming_template: str = "{name}"  # tokens: {name}, {ext}, {fmt}, {w}, {h}, {index}, {date}
+    png_transparent: bool = True
+    tiff_compression: str = "deflate"  # deflate | lzw | none
+    gif_colors: int = 255
+    preserve_vectors: bool = True
+    laser_friendly: bool = False
+    include_raster_in_svg: bool = False
 
 
 EXPORT_PRESETS: dict[str, ExportOptions] = {
+    "High Quality (PNG Lossless)": ExportOptions(format="PNG", png_compression=4, keep_metadata=True, png_transparent=True),
     "Web Optimized (WebP 85%)": ExportOptions(format="WEBP", quality=85, keep_metadata=False, color_profile="srgb"),
-    "Transparent PNG (Lossless)": ExportOptions(format="PNG", png_compression=6, keep_metadata=True),
-    "High-Quality Print (TIFF 300 DPI)": ExportOptions(format="TIFF", dpi=300, keep_metadata=True),
-    "Compact Photo (JPG 88%)": ExportOptions(format="JPG", quality=88, keep_metadata=False, color_profile="srgb"),
+    "Small File (JPG 76%)": ExportOptions(format="JPG", quality=76, keep_metadata=False, color_profile="srgb"),
+    "Print (Vector PDF 300 DPI)": ExportOptions(format="PDF", dpi=300, preserve_vectors=True),
+    "Transparent (PNG)": ExportOptions(format="PNG", png_compression=6, png_transparent=True),
+    "Social Media (1080×1080 JPG)": ExportOptions(format="JPG", quality=90, resize_enabled=True, width=1080, height=1080, keep_aspect=True, keep_metadata=False, color_profile="srgb"),
+    "Archival Print (TIFF 300 DPI)": ExportOptions(format="TIFF", dpi=300, keep_metadata=True),
+    "Laser Ready SVG": ExportOptions(format="SVG", laser_friendly=True, dpi=96),
+    "CAD / Laser DXF (mm)": ExportOptions(format="DXF", dpi=96),
+    "Vector EPS (PostScript)": ExportOptions(format="EPS", dpi=96),
     "App Icon (Multi-Size ICO)": ExportOptions(format="ICO", ico_sizes=[16, 32, 48, 64, 128, 256]),
-    "Laser Ready SVG": ExportOptions(format="SVG"),
-    "Printable PDF (300 DPI)": ExportOptions(format="PDF", dpi=300),
 }
 
 
@@ -319,7 +377,12 @@ def _save_pil_to_target(
         elif fmt == "PDF":
             bg.save(target, "PDF", resolution=float(opts.dpi))
     elif fmt == "PNG":
-        pil_img.save(target, "PNG", compress_level=opts.png_compression, dpi=dpi_pair, **save_kw)
+        if not opts.png_transparent:
+            bg = Image.new("RGB", pil_img.size, opts.bg_color)
+            bg.paste(pil_img, mask=pil_img.split()[3])
+            bg.save(target, "PNG", compress_level=opts.png_compression, dpi=dpi_pair, **save_kw)
+        else:
+            pil_img.save(target, "PNG", compress_level=opts.png_compression, dpi=dpi_pair, **save_kw)
     elif fmt == "WEBP":
         pil_img.save(target, "WEBP", quality=opts.quality, lossless=opts.lossless_webp, method=4, **save_kw)
     elif fmt == "AVIF":
@@ -327,12 +390,15 @@ def _save_pil_to_target(
             raise RuntimeError("AVIF export is not supported by this Pillow build.")
         pil_img.save(target, "AVIF", quality=opts.quality, **save_kw)
     elif fmt in ("TIFF", "TIF"):
-        pil_img.save(target, "TIFF", compression="tiff_adobe_deflate", dpi=dpi_pair, **save_kw)
+        comp_map = {"deflate": "tiff_adobe_deflate", "lzw": "tiff_lzw", "none": "raw"}
+        comp = comp_map.get(opts.tiff_compression, "tiff_adobe_deflate")
+        pil_img.save(target, "TIFF", compression=comp, dpi=dpi_pair, **save_kw)
     elif fmt == "GIF":
         alpha = pil_img.split()[3]
         matte = Image.new("RGB", pil_img.size, opts.bg_color)
         matte.paste(pil_img, mask=alpha)
-        p_img = matte.convert("P", palette=Image.Palette.ADAPTIVE, colors=255)
+        colors = max(16, min(255, int(opts.gif_colors)))
+        p_img = matte.convert("P", palette=Image.Palette.ADAPTIVE, colors=colors)
         mask = Image.eval(alpha, lambda a: 255 if a < 128 else 0)
         p_img.paste(255, mask)
         p_img.save(target, "GIF", transparency=255, optimize=True)
@@ -353,14 +419,27 @@ def _save_pil_to_target(
 # ----------------------------------------------------------------------------
 # Export
 # ----------------------------------------------------------------------------
+def _embed_raster_in_svg(svg_content: str, rgba: np.ndarray) -> str:
+    buf = io.BytesIO()
+    Image.fromarray(rgba, mode="RGBA").save(buf, format="PNG", compress_level=6)
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    h, w = rgba.shape[:2]
+    tag = f'  <image x="0" y="0" width="{w}" height="{h}" href="data:image/png;base64,{b64}" />\n'
+    idx = svg_content.find(">")
+    if idx >= 0:
+        return svg_content[: idx + 1] + "\n" + tag + svg_content[idx + 1 :]
+    return svg_content
+
+
 def export_image(
     rgba: np.ndarray,
     output_path: str,
     options: ExportOptions | None = None,
     metadata: dict[str, Any] | None = None,
     svg_content: str | None = None,
+    vector_layers: list[Any] | None = None,
 ) -> dict[str, Any]:
-    """Export ``rgba`` (or ``svg_content``) atomically to ``output_path`` using ``options``.
+    """Export ``rgba`` (or ``vector_layers`` / ``svg_content``) atomically to ``output_path`` using ``options``.
 
     Returns a summary dict: ``{"path", "format", "width", "height", "bytes"}``.
     """
@@ -369,19 +448,30 @@ def export_image(
     fmt = opts.format.upper()
     if fmt == "JPEG":
         fmt = "JPG"
+    if fmt == "TIF":
+        fmt = "TIFF"
 
     parent = os.path.dirname(os.path.abspath(output_path))
     os.makedirs(parent, exist_ok=True)
+    h_src, w_src = rgba.shape[:2]
 
     if fmt == "SVG":
-        if not svg_content:
+        if vector_layers:
+            from lasercraft.vector.svg_io import export_svg
+
+            svg_out = export_svg(w_src, h_src, vector_layers, laser_friendly=opts.laser_friendly, dpi=float(opts.dpi))
+        elif svg_content:
+            svg_out = svg_content
+        else:
             from lasercraft.vector.tracing import TraceParams, trace_image_to_svg
 
-            svg_content, _ = trace_image_to_svg(rgba, TraceParams())
+            svg_out, _ = trace_image_to_svg(rgba, TraceParams())
+        if opts.include_raster_in_svg:
+            svg_out = _embed_raster_in_svg(svg_out, rgba)
         fd, tmp = tempfile.mkstemp(prefix=".lc_exp_", suffix=".svg", dir=parent)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(svg_content)
+                f.write(svg_out)
             os.replace(tmp, output_path)
         finally:
             if os.path.exists(tmp):
@@ -389,8 +479,33 @@ def export_image(
                     os.remove(tmp)
                 except OSError:
                     pass
-        h, w = rgba.shape[:2]
-        return {"path": output_path, "format": "SVG", "width": w, "height": h, "bytes": os.path.getsize(output_path)}
+        return {"path": output_path, "format": "SVG", "width": w_src, "height": h_src, "bytes": os.path.getsize(output_path)}
+
+    if fmt in ("DXF", "EPS"):
+        vlayers = list(vector_layers) if vector_layers else []
+        if not vlayers:
+            from lasercraft.vector.tracing import TraceParams, trace_image
+
+            vlayers = [trace_image(rgba, TraceParams())]
+        from lasercraft.vector.exporters import export_dxf, export_eps
+
+        if fmt == "DXF":
+            return export_dxf(output_path, w_src, h_src, vlayers, dpi=float(opts.dpi))
+        return export_eps(output_path, w_src, h_src, vlayers, dpi=float(opts.dpi))
+
+    if fmt == "PDF" and opts.preserve_vectors and vector_layers:
+        from lasercraft.vector.exporters import export_vector_pdf
+
+        return export_vector_pdf(
+            output_path,
+            w_src,
+            h_src,
+            vector_layers,
+            dpi=float(opts.dpi),
+            background_rgba=rgba,
+            bg_color=opts.bg_color,
+            include_raster=True,
+        )
 
     arr = rgba
     if opts.resize_enabled and (opts.width > 0 or opts.height > 0):
@@ -435,19 +550,44 @@ def preview_export_bytes(
     options: ExportOptions,
     metadata: dict[str, Any] | None = None,
     svg_content: str | None = None,
+    vector_layers: list[Any] | None = None,
 ) -> tuple[np.ndarray, int]:
     """Encode in-memory and decode back to preview compression & file size without disk churn."""
     fmt = options.format.upper()
     if fmt == "JPEG":
         fmt = "JPG"
+    if fmt == "TIF":
+        fmt = "TIFF"
 
     if fmt == "SVG":
-        if not svg_content:
+        if vector_layers:
+            from lasercraft.vector.svg_io import export_svg
+
+            svg_out = export_svg(rgba.shape[1], rgba.shape[0], vector_layers, laser_friendly=options.laser_friendly, dpi=float(options.dpi))
+        elif svg_content:
+            svg_out = svg_content
+        else:
             from lasercraft.vector.tracing import TraceParams, trace_image_to_svg
 
-            svg_content, _ = trace_image_to_svg(rgba, TraceParams())
-        data = svg_content.encode("utf-8")
-        return rgba, len(data)
+            svg_out, _ = trace_image_to_svg(rgba, TraceParams())
+        if options.include_raster_in_svg:
+            svg_out = _embed_raster_in_svg(svg_out, rgba)
+        return rgba, len(svg_out.encode("utf-8"))
+
+    if fmt in ("DXF", "EPS"):
+        vlayers = list(vector_layers) if vector_layers else []
+        if not vlayers:
+            from lasercraft.vector.tracing import TraceParams, trace_image
+
+            vlayers = [trace_image(rgba, TraceParams())]
+        from lasercraft.vector.exporters import export_dxf_string, export_eps_string
+
+        txt = (
+            export_dxf_string(rgba.shape[1], rgba.shape[0], vlayers, dpi=float(options.dpi))
+            if fmt == "DXF"
+            else export_eps_string(rgba.shape[1], rgba.shape[0], vlayers, dpi=float(options.dpi))
+        )
+        return rgba, len(txt.encode("utf-8"))
 
     arr = rgba
     if options.resize_enabled and (options.width > 0 or options.height > 0):

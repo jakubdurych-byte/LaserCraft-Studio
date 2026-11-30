@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QCheckBox, QMessageBox, QWidget
 
 from lasercraft.core.controller import DocumentController
@@ -15,6 +16,8 @@ _COLOR_MODES = {"color_separation", "multicolor", "photo_simplify"}
 
 class TracePanel(PanelPage):
     """Focused Vector Trace workflow: Method + primary slider -> Preview / Apply / Cancel, Advanced collapsed."""
+
+    sendToVectorRequested = pyqtSignal()
 
     def __init__(self, canvas: StudioCanvas, tasks: TaskManager, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -55,6 +58,7 @@ class TracePanel(PanelPage):
         self.btn_cancel = button("Cancel", on_click=self._clear_overlay)
         self.btn_cancel.setEnabled(False)
         s_mode.addLayout(hbox(self.btn_preview, self.btn_apply, self.btn_cancel, spacing=5))
+        s_mode.addWidget(button("Edit Paths in Vector Mode", "mode_vector", self.sendToVectorRequested.emit, tertiary=True))
 
         # --- Progressive Disclosure: Advanced Parameters ---
         s_adv = self.section("Advanced Options", False)

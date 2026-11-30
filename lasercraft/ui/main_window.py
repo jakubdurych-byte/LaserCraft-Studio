@@ -107,6 +107,7 @@ from lasercraft.ui.tools.vector_tools import (
 )
 from lasercraft.ui.widgets.common import button, tool_button, vdivider
 from lasercraft.ui.workspaces import MODE_BY_ID, WORKSPACE_MODES, WorkspaceModeBar, resolve_mode_id
+from lasercraft.ui.workspaces.export_workspace import ExportWorkspace
 from lasercraft.ui.workspaces.photo_panel import PhotoPanel
 from lasercraft.vector.model import EllipseShape, RectShape, StarShape, Style, TextShape
 
@@ -389,6 +390,7 @@ class LaserCraftWindow(QMainWindow):
         self.cutout_panel = CutoutPanel(self.canvas, self.tasks)
         self.enhance_panel = EnhancePanel(self.tasks)
         self.trace_panel = TracePanel(self.canvas, self.tasks)
+        self.trace_panel.sendToVectorRequested.connect(lambda: self.send_to_workspace("vector"))
         self.laser_panel = LaserPanel(self.canvas, tasks=self.tasks)
         self.layers_panel = LayersPanel()
         self.history_panel = HistoryPanel()
@@ -415,10 +417,13 @@ class LaserCraftWindow(QMainWindow):
         ed_root.addWidget(self.editor_splitter, 1)
         self.main_stack.addWidget(editor_page)
 
-        # Page 2: Quick Format Converter
-        self.convert_workspace = ConvertWorkspace()
-        self.convert_workspace.backRequested.connect(lambda: self.switch_workspace("design" if self.controllers else "home"))
-        self.main_stack.addWidget(self.convert_workspace)
+        # Page 2: Dedicated Export & Conversion Workspace
+        self.export_workspace = ExportWorkspace()
+        self.export_workspace.backRequested.connect(lambda: self.switch_workspace("raster" if self.controllers else "home"))
+        self.export_workspace.batchPipelineRequested.connect(lambda: self.switch_workspace("batch"))
+        self.export_workspace.exported.connect(lambda p: self.toasts.show_toast("Export Complete", os.path.basename(p), "success"))
+        self.convert_workspace = self.export_workspace  # backward-compatible alias
+        self.main_stack.addWidget(self.export_workspace)
 
         # Page 3: Batch Automation Pipeline
         self.batch_workspace = BatchWorkspace(self.tasks)
@@ -538,6 +543,9 @@ class LaserCraftWindow(QMainWindow):
         self._act(m_file, "Save Project (.lcproj)", "Ctrl+S", "save", self.save_current_project)
         self._act(m_file, "Save Project As...", "Ctrl+Shift+S", "save", self.save_project_as)
         self._act(m_file, "Export / Convert...", "Ctrl+E", "export", self.export_dialog)
+        m_send = m_file.addMenu(icons.icon("send"), "Send Document to Workspace")
+        for mode in WORKSPACE_MODES:
+            self._act(m_send, f"Open in {mode.label}", None, mode.icon, lambda m=mode.id: self.send_to_workspace(m))
         m_file.addSeparator()
         self._act(m_file, "Close Tab", "Ctrl+W", "close", lambda: self.close_document(self._active_idx))
         self._act(m_file, "Quit", "Ctrl+Q", None, self.close)
@@ -1671,8 +1679,23 @@ class LaserCraftWindow(QMainWindow):
             if ext == PROJECT_EXTENSION:
                 doc = load_project(path)
                 self.add_document(doc, label=f"Open: {os.path.basename(path)}")
+                saved_mode = getattr(doc, "active_mode", "")
+                if saved_mode in MODE_BY_ID and saved_mode != self._active_mode:
+                    self.switch_workspace(saved_mode)
                 self.prefs_mgr.add_recent_file(path)
                 self.status_msg.setText(f"Opened project: {path}")
+                return
+            if ext == ".dxf":
+                from lasercraft.vector.exporters import import_dxf
+
+                w, h, vlayers = import_dxf(path)
+                doc = Document(max(1, int(round(w))), max(1, int(round(h))), name=os.path.splitext(os.path.basename(path))[0])
+                doc.source_path = path
+                for vl in vlayers:
+                    doc.add_layer(vl)
+                self.add_document(doc, label=f"Import DXF: {os.path.basename(path)}")
+                self.prefs_mgr.add_recent_file(path)
+                self.status_msg.setText(f"Imported editable DXF ({len(vlayers)} layer(s)): {os.path.basename(path)}")
                 return
             if ext == ".svg":
                 from lasercraft.vector.svg_io import import_svg
@@ -1723,6 +1746,7 @@ class LaserCraftWindow(QMainWindow):
         if not ctrl.doc.project_path:
             return self.save_project_as()
         try:
+            ctrl.doc.active_mode = self._active_mode
             save_project(ctrl.doc, ctrl.doc.project_path)
             ctrl.mark_saved()
             clear_autosave(self._autosave_key(ctrl))
@@ -1764,7 +1788,15 @@ class LaserCraftWindow(QMainWindow):
 
             svg_str = export_svg(ctrl.doc.width, ctrl.doc.height, vlayers, dpi=ctrl.doc.dpi)
         default_dir = os.path.dirname(ctrl.doc.source_path) if ctrl.doc.source_path else os.path.expanduser("~")
-        dlg = ExportDialog(comp, ctrl.doc.name, default_dir, metadata=ctrl.doc.metadata, svg_content=svg_str, parent=self)
+        dlg = ExportDialog(
+            comp,
+            ctrl.doc.name,
+            default_dir,
+            metadata=ctrl.doc.metadata,
+            svg_content=svg_str,
+            vector_layers=vlayers,
+            parent=self,
+        )
         if dlg.exec() and dlg.exported_path:
             self.status_msg.setText(f"Exported: {dlg.exported_path}")
             self.toasts.show_toast("Export Complete", os.path.basename(dlg.exported_path), "success")

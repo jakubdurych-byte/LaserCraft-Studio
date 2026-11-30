@@ -249,6 +249,9 @@ class Document:
         self.source_path: str | None = None  # file the document was imported from
         self.metadata: dict[str, Any] = {}  # e.g. {"exif": bytes, "icc_profile": bytes}
         self.settings: dict[str, Any] = {}  # per-document tool/workspace settings
+        self.active_mode: str = "raster"  # last creative workspace mode used
+        self.motion_data: dict[str, Any] = {}  # serialized Motion workspace keyframes/timeline
+        self.video_data: dict[str, Any] = {}  # serialized Video workspace tracks/clips/audio
 
     # --- construction -----------------------------------------------------
     @classmethod
