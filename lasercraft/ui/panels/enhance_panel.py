@@ -1,9 +1,9 @@
-"""Upscaling, Image Enhancement & Offline/Local AI Creative Tools panel."""
+"""Upscaling, Image Enhancement & Offline AI Tools panel with Progressive Disclosure."""
 
 from __future__ import annotations
 
 import numpy as np
-from PyQt6.QtWidgets import QCheckBox, QGridLayout, QLabel, QMessageBox, QSpinBox, QWidget
+from PyQt6.QtWidgets import QCheckBox, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QSpinBox, QWidget
 
 from lasercraft.core.controller import DocumentController
 from lasercraft.core.document import RasterLayer
@@ -17,23 +17,23 @@ class EnhancePanel(PanelPage):
         self.tasks = tasks
         self.ctrl: DocumentController | None = None
 
-        # --- Upscaling & Enhancement Suite ---
-        s_up = self.section("Upscaling & Enhancement", True)
+        # --- Basic Upscale & Enhance ---
+        s_up = self.section("Upscale & Enhance", True)
         self.cmb_preset = combo([
-            ("Photograph (HD Super-Res)", "photo"),
-            ("Logo & Clean Graphics", "logo"),
-            ("Illustration / Anime", "illustration"),
-            ("Pixel Art (EPX / Crisp)", "pixel_art"),
-            ("Text & Documents", "document"),
-            ("Laser Engraving Prep", "laser"),
+            ("Photograph", "photo"),
+            ("Logo & Graphics", "logo"),
+            ("Illustration", "illustration"),
+            ("Pixel Art", "pixel_art"),
+            ("Text & Document", "document"),
+            ("Laser Prep", "laser"),
         ], "photo", on_change=self._on_preset_changed)
         s_up.addRow("Preset", self.cmb_preset)
 
         self.cmb_scale = combo([
-            ("1× (Enhance Only)", 1.0),
+            ("1× Enhance Only", 1.0),
             ("2× Upscale", 2.0),
             ("4× Upscale", 4.0),
-            ("Custom Dimensions", 0.0),
+            ("Custom Size", 0.0),
         ], 2.0, on_change=self._on_scale_changed)
         s_up.addRow("Scale", self.cmb_scale)
 
@@ -43,57 +43,64 @@ class EnhancePanel(PanelPage):
         self.sp_h = QSpinBox()
         self.sp_h.setRange(16, 8192)
         self.sp_h.setValue(1080)
-        self._custom_size_row = self._pair(self.sp_w, self.sp_h)
+        self._custom_size_row = QWidget()
+        cs_lay = QHBoxLayout(self._custom_size_row)
+        cs_lay.setContentsMargins(0, 0, 0, 0)
+        cs_lay.setSpacing(6)
+        lbl_sz = QLabel("Size")
+        lbl_sz.setFixedWidth(86)
+        lbl_sz.setObjectName("FormLabel")
+        cs_lay.addWidget(lbl_sz)
+        cs_lay.addWidget(self.sp_w, 1)
+        cs_lay.addWidget(QLabel("×"))
+        cs_lay.addWidget(self.sp_h, 1)
         self._custom_size_row.setEnabled(False)
-        s_up.addRow("Custom W × H", self._custom_size_row)
+        self._custom_size_row.setVisible(False)
+        s_up.addWidget(self._custom_size_row)
 
+        s_up.addWidget(button("Upscale && Enhance", "ws_enhance", self._run_enhance, primary=True))
+
+        # --- Progressive Disclosure: Fine-Tune Enhancement ---
+        s_adv = self.section("Fine-Tune Parameters", False)
         self.cmb_method = combo([
-            ("Auto (Best for Preset)", "auto"),
+            ("Auto", "auto"),
             ("Lanczos4", "lanczos"),
             ("Bicubic", "bicubic"),
             ("Nearest Neighbor", "nearest"),
             ("Pixel-Art EPX", "pixel_art"),
         ], "auto")
-        s_up.addRow("Resample", self.cmb_method)
+        s_adv.addRow("Resample", self.cmb_method)
 
         self.sl_sharp = SliderRow("Sharpen", 0, 100, 35)
         self.sl_denoise = SliderRow("Noise Reduction", 0, 100, 20)
-        self.sl_detail = SliderRow("Detail Enhancement", 0, 100, 30)
+        self.sl_detail = SliderRow("Detail Boost", 0, 100, 30)
         self.sl_deblur = SliderRow("Deblur", 0, 100, 0)
         self.chk_restore = QCheckBox("Auto Tone && Restoration")
         for w in (self.sl_sharp, self.sl_denoise, self.sl_detail, self.sl_deblur, self.chk_restore):
-            s_up.addWidget(w)
+            s_adv.addWidget(w)
 
-        s_up.addWidget(button("Run Upscale & Enhance", "ws_enhance", self._run_enhance, primary=True))
-
-        # --- AI Creative Tools (Offline-First) ---
-        s_ai = self.section("AI & Smart Creative Tools (Offline Ready)", True)
-        s_ai.addWidget(hint("All tools below work 100% locally without internet or paid API keys."))
+        # --- Quick Offline AI Tools ---
+        s_ai = self.section("Quick AI Tools", False)
         grid = QGridLayout()
+        grid.setSpacing(5)
         tools = [
             ("Smart Enhance", "ai_enhance"),
-            ("Image Restore", "ai_restore"),
+            ("Restore", "ai_restore"),
             ("Auto Cleanup", "ai_cleanup"),
-            ("Sketch → Line Art", "ai_sketch"),
-            ("Photo → Illustration", "ai_illust"),
-            ("Smart Segment", "ai_segment"),
+            ("Sketch → Lines", "ai_sketch"),
+            ("Illustration", "ai_illust"),
+            ("Segment", "ai_segment"),
         ]
         for i, (lbl, key) in enumerate(tools):
-            grid.addWidget(button(lbl, "sparkle", lambda k=key: self._run_ai_tool(k)), i // 2, i % 2)
+            grid.addWidget(button(lbl, on_click=lambda k=key: self._run_ai_tool(k)), i // 2, i % 2)
         s_ai.addLayout(grid)
 
         # --- Local Model Status ---
-        s_mod = self.section("AI Model & Backend Status", False)
+        s_mod = self.section("Model Status", False)
         self.lbl_models = hint("Checking local models...")
         s_mod.addWidget(self.lbl_models)
-        s_mod.addWidget(button("Refresh Model Status", "refresh", self._refresh_models))
+        s_mod.addWidget(button("Refresh", "refresh", self._refresh_models))
         self._refresh_models()
-
-    @staticmethod
-    def _pair(a: QWidget, b: QWidget) -> QWidget:
-        w = QWidget()
-        w.setLayout(hbox(a, QLabel("×"), b))
-        return w
 
     def set_controller(self, ctrl: DocumentController | None) -> None:
         self.ctrl = ctrl
@@ -111,7 +118,9 @@ class EnhancePanel(PanelPage):
         self.sl_deblur.setValue(float(defs.get("deblur", 0.0)))
 
     def _on_scale_changed(self, scale_val: float) -> None:
-        self._custom_size_row.setEnabled(float(scale_val) == 0.0)
+        is_custom = float(scale_val) == 0.0
+        self._custom_size_row.setEnabled(is_custom)
+        self._custom_size_row.setVisible(is_custom)
 
     def _refresh_models(self) -> None:
         try:
@@ -119,7 +128,7 @@ class EnhancePanel(PanelPage):
 
             lines = []
             for m in get_model_statuses():
-                status = f"Installed ({m.size_mb:.1f} MB)" if m.installed else ("API key optional" if m.requires_api_key else "Not installed (offline fallback ready)")
+                status = f"Installed ({m.size_mb:.1f} MB)" if m.installed else ("Optional API" if m.requires_api_key else "Offline fallback ready")
                 lines.append(f"• {m.name}: {status}")
             self.lbl_models.setText("\n".join(lines))
         except Exception as exc:

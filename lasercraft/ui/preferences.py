@@ -40,82 +40,69 @@ DEFAULT_TOOLBAR_ITEMS: list[str] = [
     "vec_polygon",
     "vec_star",
     "vec_text",
+    "---",
+    "trace_tool",
 ]
 
-# Grouped tool slots for compact, overflow-free left tool palette (Affinity/Figma-style flyouts)
+# Grouped tool slots for a compact, clean everyday toolbar with expandable flyouts
 TOOL_GROUPS: list[dict[str, Any]] = [
-    {"id": "grp_select", "label": "Select", "tools": ["vec_select", "vec_node", "move_layer"]},
+    {"id": "grp_select", "label": "Select", "tools": ["vec_select", "vec_node"]},
+    {"id": "grp_move", "label": "Move", "tools": ["move_layer"]},
     {"id": "grp_marquee", "label": "Selection", "tools": ["select_rect", "select_ellipse", "select_lasso", "select_polygon", "select_wand", "select_object", "select_brush"]},
-    {"id": "grp_paint", "label": "Paint & Retouch", "tools": ["brush", "eraser"]},
-    {"id": "grp_crop", "label": "Crop", "tools": ["crop"]},
-    {"id": "grp_sample", "label": "Sample", "tools": ["eyedropper"]},
+    {"id": "grp_crop", "label": "Crop", "tools": ["crop", "eyedropper"]},
+    {"id": "grp_brush", "label": "Brush", "tools": ["brush"]},
+    {"id": "grp_eraser", "label": "Eraser", "tools": ["eraser"]},
     {"id": "sep_1", "separator": True},
-    {"id": "grp_draw", "label": "Vector Path", "tools": ["vec_pen", "vec_freehand", "vec_line"]},
+    {"id": "grp_draw", "label": "Pen & Path", "tools": ["vec_pen", "vec_freehand", "vec_line"]},
     {"id": "grp_shapes", "label": "Shapes", "tools": ["vec_rect", "vec_ellipse", "vec_polygon", "vec_star"]},
-    {"id": "grp_type", "label": "Type", "tools": ["vec_text"]},
+    {"id": "grp_type", "label": "Text", "tools": ["vec_text"]},
     {"id": "sep_2", "separator": True},
+    {"id": "grp_trace", "label": "Trace", "tools": ["trace_tool"]},
     {"id": "grp_nav", "label": "Navigate", "tools": ["hand", "zoom"]},
 ]
 
-# Workspace personalities (each defines layout, panels, rail style, chrome & density emphasis)
+# Clean workspace presets: Minimal, Standard, Advanced, Vector, Laser
 WORKSPACE_PRESETS: dict[str, dict[str, Any]] = {
-    "creative": {
-        "name": "Creative",
-        "short": "Creative",
-        "description": "Balanced creative studio with contextual inspector, layers & full tool rail.",
-        "panels": ["properties", "adjustments", "cutout", "enhance", "trace", "laser"],
-        "docks": ["DockProperties", "DockAdjustments", "DockCutout", "DockEnhance", "DockTrace", "DockLaser", "DockLayers", "DockHistory"],
-        "focus_top": "properties",
-        "focus_bottom": "layers",
-        "show_toolbar": True,
-        "show_inspector": True,
-        "show_layers_drawer": True,
-        "show_options": True,
-        "show_status": True,
-        "show_hud": True,
-        "compact_rail": False,
-        "inspector_width": 324,
-    },
     "minimal": {
         "name": "Minimal",
         "short": "Minimal",
-        "description": "Maximum canvas space with collapsed panels and ultra-calm floating HUD.",
+        "description": "Maximum canvas space with hidden panels and distraction-free chrome.",
         "panels": ["properties"],
         "docks": [],
-        "focus_top": "",
-        "focus_bottom": "",
+        "focus_top": "properties",
+        "focus_bottom": "layers",
         "show_toolbar": True,
         "show_inspector": False,
         "show_layers_drawer": False,
-        "show_options": False,
-        "show_status": True,
+        "show_options": True,
+        "show_status": False,
         "show_hud": True,
-        "compact_rail": True,
-        "inspector_width": 300,
+        "show_rulers": False,
+        "inspector_width": 292,
     },
-    "photo": {
-        "name": "Photo Editing",
-        "short": "Photo",
-        "description": "Optimized for raster adjustments, AI background removal & image enhancement.",
-        "panels": ["adjustments", "cutout", "enhance", "properties"],
-        "docks": ["DockAdjustments", "DockCutout", "DockEnhance", "DockLayers", "DockHistory"],
-        "focus_top": "adjustments",
+    "standard": {
+        "name": "Standard",
+        "short": "Standard",
+        "description": "Balanced minimalist workspace for everyday raster and vector editing.",
+        "panels": ["properties", "adjustments"],
+        "docks": ["DockProperties", "DockLayers"],
+        "focus_top": "properties",
         "focus_bottom": "layers",
         "show_toolbar": True,
         "show_inspector": True,
         "show_layers_drawer": True,
-        "show_options": True,
+        "show_options": False,
         "show_status": True,
         "show_hud": True,
-        "compact_rail": False,
-        "inspector_width": 332,
+        "show_rulers": False,
+        "inspector_width": 296,
     },
-    "vector": {
-        "name": "Vector Studio",
-        "short": "Vector",
-        "description": "Streamlined vector workspace for shapes, Bézier paths, alignment & SVG.",
-        "panels": ["properties", "trace", "laser"],
-        "docks": ["DockProperties", "DockTrace", "DockLayers", "DockHistory"],
+    "advanced": {
+        "name": "Advanced",
+        "short": "Advanced",
+        "description": "Expanded studio with more panels, rulers, and detailed controls visible.",
+        "panels": ["properties", "adjustments", "cutout", "trace"],
+        "docks": ["DockProperties", "DockAdjustments", "DockCutout", "DockTrace", "DockLayers", "DockHistory"],
         "focus_top": "properties",
         "focus_bottom": "layers",
         "show_toolbar": True,
@@ -124,13 +111,30 @@ WORKSPACE_PRESETS: dict[str, dict[str, Any]] = {
         "show_options": True,
         "show_status": True,
         "show_hud": True,
-        "compact_rail": False,
+        "show_rulers": True,
         "inspector_width": 324,
     },
+    "vector": {
+        "name": "Vector",
+        "short": "Vector",
+        "description": "Optimized for vector shapes, Bézier paths, alignment, and tracing.",
+        "panels": ["properties", "trace"],
+        "docks": ["DockProperties", "DockTrace", "DockLayers"],
+        "focus_top": "properties",
+        "focus_bottom": "layers",
+        "show_toolbar": True,
+        "show_inspector": True,
+        "show_layers_drawer": True,
+        "show_options": False,
+        "show_status": True,
+        "show_hud": True,
+        "show_rulers": True,
+        "inspector_width": 304,
+    },
     "laser": {
-        "name": "Laser Workshop",
+        "name": "Laser",
         "short": "Laser",
-        "description": "Dedicated tracing, SVG geometry validation, cut-order optimization & layers.",
+        "description": "Optimized for engraving prep, vector tracing, path validation, and cutting.",
         "panels": ["laser", "trace", "properties"],
         "docks": ["DockLaser", "DockTrace", "DockProperties", "DockLayers"],
         "focus_top": "laser",
@@ -138,34 +142,20 @@ WORKSPACE_PRESETS: dict[str, dict[str, Any]] = {
         "show_toolbar": True,
         "show_inspector": True,
         "show_layers_drawer": True,
-        "show_options": True,
+        "show_options": False,
         "show_status": True,
         "show_hud": True,
-        "compact_rail": False,
-        "inspector_width": 340,
-    },
-    "compact": {
-        "name": "Compact",
-        "short": "Compact",
-        "description": "Designed for smaller screens with slim navigation and collapsed layers drawer.",
-        "panels": ["properties", "adjustments", "cutout", "laser"],
-        "docks": ["DockProperties", "DockAdjustments", "DockLayers"],
-        "focus_top": "properties",
-        "focus_bottom": "layers",
-        "show_toolbar": True,
-        "show_inspector": True,
-        "show_layers_drawer": False,
-        "show_options": True,
-        "show_status": True,
-        "show_hud": True,
-        "compact_rail": True,
-        "inspector_width": 292,
+        "show_rulers": True,
+        "inspector_width": 320,
     },
 }
 
-# Backwards-compatible alias for legacy "general" workspace preset key
+# Backwards-compatible aliases for legacy workspace preset keys
 WORKSPACE_PRESET_ALIASES: dict[str, str] = {
-    "general": "creative",
+    "general": "standard",
+    "creative": "standard",
+    "photo": "standard",
+    "compact": "minimal",
 }
 
 
@@ -173,7 +163,7 @@ def resolve_workspace_preset(key: str) -> tuple[str, dict[str, Any]]:
     mapped = WORKSPACE_PRESET_ALIASES.get(key, key)
     if mapped in WORKSPACE_PRESETS:
         return mapped, WORKSPACE_PRESETS[mapped]
-    return "creative", WORKSPACE_PRESETS["creative"]
+    return "standard", WORKSPACE_PRESETS["standard"]
 
 
 @dataclass
@@ -206,22 +196,22 @@ class StudioPreferences:
     toast_notifications: bool = True
 
     # Workspace & Panels
-    workspace_preset: str = "creative"
+    workspace_preset: str = "standard"
     custom_workspaces: dict[str, dict[str, Any]] = field(default_factory=dict)
     allow_floating_docks: bool = True
     allow_tabbed_docks: bool = True
-    inspector_width: int = 324
+    inspector_width: int = 296
     inspector_visible: bool = True
-    layers_drawer_height: int = 235
+    layers_drawer_height: int = 210
     layers_drawer_collapsed: bool = False
-    show_home_tips: bool = True
+    show_home_tips: bool = False
     favorite_workflows: list[str] = field(default_factory=lambda: ["cutout", "trace", "laser", "convert"])
 
     # Toolbar Customization
     toolbar_items: list[str] = field(default_factory=lambda: list(DEFAULT_TOOLBAR_ITEMS))
     toolbar_display_mode: str = "icons_only"  # icons_only | icons_and_labels
-    toolbar_icon_size: int = 18  # 14..28
-    toolbar_button_size: int = 34  # 26..48
+    toolbar_icon_size: int = 17  # 14..28
+    toolbar_button_size: int = 32  # 26..48
     grouped_toolbar: bool = True
 
     # Canvas Defaults & Environment
@@ -229,7 +219,7 @@ class StudioPreferences:
     canvas_environment: str = "theme"  # theme | studio_matte | micro_dots | blueprint | vignette | clean
     show_floating_hud: bool = True
     grid_spacing: int = 32
-    show_rulers: bool = True
+    show_rulers: bool = False
     show_grid: bool = False
     show_guides: bool = True
     show_pixel_grid: bool = True
@@ -299,8 +289,8 @@ class StudioPreferences:
         d["undo_history_limit"] = max(10, min(200, d["undo_history_limit"]))
         d["inspector_width"] = max(260, min(520, d["inspector_width"]))
         d["layers_drawer_height"] = max(120, min(460, d["layers_drawer_height"]))
-        if d["workspace_preset"] == "general":
-            d["workspace_preset"] = "creative"
+        if d["workspace_preset"] in WORKSPACE_PRESET_ALIASES:
+            d["workspace_preset"] = WORKSPACE_PRESET_ALIASES[d["workspace_preset"]]
         if not d["toolbar_items"]:
             d["toolbar_items"] = list(DEFAULT_TOOLBAR_ITEMS)
         return cls(**d)

@@ -37,7 +37,7 @@ from lasercraft.io.formats import (
     preview_export_bytes,
 )
 from lasercraft.ui import animations, icons, preferences, theme
-from lasercraft.ui.widgets.common import ColorButton, SliderRow, button, combo, hbox, hint, separator
+from lasercraft.ui.widgets.common import CollapsibleSection, ColorButton, SliderRow, button, combo, hbox, hint, separator
 
 
 def _dialog_header(icon_name: str, title: str, subtitle: str) -> QWidget:
@@ -151,8 +151,8 @@ class ExportDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Export & Convert")
-        self.resize(800, 560)
+        self.setWindowTitle("Export")
+        self.resize(740, 490)
         self._rgba = rgba
         self._stem = stem
         self._default_dir = default_dir
@@ -163,14 +163,13 @@ class ExportDialog(QDialog):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-        outer.addWidget(_dialog_header("export", "Export & Convert Artwork", "Preview quality, file size, color profile, and output naming before exporting."))
 
         body = QWidget()
         root = QHBoxLayout(body)
-        root.setContentsMargins(16, 14, 16, 14)
-        root.setSpacing(16)
+        root.setContentsMargins(16, 16, 16, 14)
+        root.setSpacing(18)
 
-        # Left: Preview surface (fully token-styled, zero hardcoded hex!)
+        # Left: Clean Live Preview
         left = QVBoxLayout()
         left.setSpacing(8)
         preview_card = QFrame()
@@ -179,59 +178,77 @@ class ExportDialog(QDialog):
         pcl.setContentsMargins(10, 10, 10, 10)
         self.lbl_preview = QLabel("Preview")
         self.lbl_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_preview.setMinimumSize(300, 300)
+        self.lbl_preview.setMinimumSize(280, 280)
         pcl.addWidget(self.lbl_preview, 1)
         left.addWidget(preview_card, 1)
+        info_row = QHBoxLayout()
         self.lbl_info = hint("")
-        left.addWidget(self.lbl_info)
-        left.addWidget(button("Refresh Preview & File Size", "refresh", self._update_preview))
+        info_row.addWidget(self.lbl_info, 1)
+        info_row.addWidget(button("Preview Size", "refresh", self._update_preview, tertiary=True))
+        left.addLayout(info_row)
         root.addLayout(left, 1)
 
-        # Right: Controls
+        # Right: Basic Controls + Collapsible Advanced Options
         right = QVBoxLayout()
+        right.setSpacing(10)
         form = QFormLayout()
-        form.setSpacing(7)
+        form.setSpacing(8)
 
         self.cmb_preset = combo([("Custom", None)] + [(k, k) for k in EXPORT_PRESETS], None, self._apply_preset)
-        form.addRow("Export Preset:", self.cmb_preset)
+        form.addRow("Preset", self.cmb_preset)
 
-        self.cmb_fmt = combo([(f"{f.code} ({f.ext}) — {f.label.split('—')[-1].strip()}", f.code) for f in EXPORT_FORMATS], "PNG")
-        form.addRow("Format:", self.cmb_fmt)
+        self.cmb_fmt = combo([(f"{f.code} ({f.ext})", f.code) for f in EXPORT_FORMATS], "PNG", self._on_format_changed)
+        form.addRow("Format", self.cmb_fmt)
+        right.addLayout(form)
 
         self.sl_quality = SliderRow("Quality", 10, 100, 92, suffix="%")
-        form.addRow(self.sl_quality)
-
-        self.col_bg = ColorButton("#FFFFFF")
-        form.addRow("Matte BG (JPG/BMP/PDF):", self.col_bg)
-
-        self.chk_meta = QCheckBox("Preserve Metadata (EXIF / ICC)")
-        self.chk_meta.setChecked(True)
-        form.addRow(self.chk_meta)
-
-        self.cmb_profile = combo([("Preserve", "preserve"), ("Convert to sRGB", "srgb"), ("Strip", "strip")], "preserve")
-        form.addRow("Color Profile:", self.cmb_profile)
+        right.addWidget(self.sl_quality)
 
         self.chk_resize = QCheckBox("Resize on Export")
-        form.addRow(self.chk_resize)
+        self.chk_resize.toggled.connect(self._on_resize_toggled)
+        right.addWidget(self.chk_resize)
+
+        self._resize_box = QWidget()
+        rbl = QVBoxLayout(self._resize_box)
+        rbl.setContentsMargins(0, 0, 0, 0)
+        rbl.setSpacing(6)
         self.cmb_rpreset = combo([(lbl, sz) for lbl, sz in RESIZE_PRESETS], None, self._on_rpreset)
-        form.addRow("Size Preset:", self.cmb_rpreset)
         self.sp_w = QSpinBox()
         self.sp_w.setRange(1, 16384)
         self.sp_w.setValue(rgba.shape[1])
         self.sp_h = QSpinBox()
         self.sp_h.setRange(1, 16384)
         self.sp_h.setValue(rgba.shape[0])
-        rw = QWidget()
-        rw.setLayout(hbox(self.sp_w, QLabel("×"), self.sp_h))
-        form.addRow("Dimensions:", rw)
         self.chk_aspect = QCheckBox("Keep Aspect Ratio")
         self.chk_aspect.setChecked(True)
-        form.addRow(self.chk_aspect)
+        rbl.addLayout(hbox(self.sp_w, QLabel("×"), self.sp_h))
+        rbl.addWidget(self.cmb_rpreset)
+        rbl.addWidget(self.chk_aspect)
+        self._resize_box.setVisible(False)
+        right.addWidget(self._resize_box)
+
+        # Progressive disclosure: Advanced Export Options
+        self.sec_adv = CollapsibleSection("Advanced Options", False)
+        self.col_bg = ColorButton("#FFFFFF")
+        self._matte_row = QWidget()
+        mrl = QHBoxLayout(self._matte_row)
+        mrl.setContentsMargins(0, 0, 0, 0)
+        mrl.addWidget(QLabel("Matte Background"))
+        mrl.addStretch(1)
+        mrl.addWidget(self.col_bg)
+        self.sec_adv.addWidget(self._matte_row)
+
+        self.chk_meta = QCheckBox("Preserve Metadata (EXIF / ICC)")
+        self.chk_meta.setChecked(True)
+        self.sec_adv.addWidget(self.chk_meta)
+
+        self.cmb_profile = combo([("Preserve", "preserve"), ("Convert to sRGB", "srgb"), ("Strip", "strip")], "preserve")
+        self.sec_adv.addRow("Color Profile", self.cmb_profile)
 
         self.ed_tpl = QLineEdit("{name}")
-        form.addRow("Filename Template:", self.ed_tpl)
+        self.sec_adv.addRow("Filename", self.ed_tpl)
+        right.addWidget(self.sec_adv)
 
-        right.addLayout(form)
         right.addStretch(1)
         root.addLayout(right, 1)
         outer.addWidget(body, 1)
@@ -242,12 +259,22 @@ class ExportDialog(QDialog):
         btns.setContentsMargins(16, 10, 16, 10)
         btns.addStretch(1)
         btns.addWidget(button("Cancel", on_click=self.reject))
-        btns.addWidget(button("Export File...", "export", self._do_export, primary=True))
+        btns.addWidget(button("Export...", "export", self._do_export, primary=True))
         outer.addWidget(footer)
 
         self._show_rgba(rgba)
-        self.lbl_info.setText(f"Source: {rgba.shape[1]} × {rgba.shape[0]} px")
+        self._on_format_changed(self.cmb_fmt.currentData())
+        self.lbl_info.setText(f"{rgba.shape[1]} × {rgba.shape[0]} px")
         animations.animate_dialog_open(self)
+
+    def _on_format_changed(self, fmt_code: str) -> None:
+        spec = FORMAT_BY_CODE.get(fmt_code)
+        if spec:
+            self.sl_quality.setVisible(bool(spec.supports_quality))
+            self._matte_row.setVisible(not bool(spec.supports_alpha))
+
+    def _on_resize_toggled(self, on: bool) -> None:
+        self._resize_box.setVisible(on)
 
     def _show_rgba(self, arr: np.ndarray) -> None:
         pm = QPixmap.fromImage(qimage_from_rgba(arr))

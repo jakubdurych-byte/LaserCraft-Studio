@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import (
     QHeaderView,
     QInputDialog,
     QLabel,
+    QMenu,
     QSlider,
     QTreeWidget,
     QTreeWidgetItem,
@@ -29,8 +30,8 @@ class LayersPanel(QWidget):
         self._syncing = False
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(10, 8, 10, 8)
-        lay.setSpacing(6)
+        lay.setContentsMargins(8, 6, 8, 6)
+        lay.setSpacing(5)
 
         # Blend Mode + Compact Opacity Row
         top = QHBoxLayout()
@@ -73,24 +74,70 @@ class LayersPanel(QWidget):
         self.tree.itemDoubleClicked.connect(self._on_rename)
         self.tree.itemExpanded.connect(lambda it: self._on_group_expand(it, True))
         self.tree.itemCollapsed.connect(lambda it: self._on_group_expand(it, False))
+        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._show_layer_context_menu)
         lay.addWidget(self.tree, 1)
 
         lay.addWidget(separator())
 
-        # Clean Footer Action Bar
+        # Clean Minimal Footer Action Bar (less-used ops in More menu & right-click context menu)
         bar = QHBoxLayout()
         bar.setContentsMargins(0, 2, 0, 0)
         bar.setSpacing(2)
-        bar.addWidget(tool_button("layer_raster", "New Raster Layer", self._add_raster, size=15))
-        bar.addWidget(tool_button("layer_vector", "New Vector Layer", self._add_vector, size=15))
-        bar.addWidget(tool_button("group", "Group Selected Layers", self._group_selected, size=15))
-        bar.addWidget(tool_button("ungroup", "Ungroup Active Group", self._ungroup_active, size=15))
-        bar.addWidget(tool_button("duplicate", "Duplicate Layer", self._duplicate, size=15))
-        bar.addWidget(tool_button("arrange_up", "Move Layer Up", lambda: self._move(1), size=15))
-        bar.addWidget(tool_button("arrange_down", "Move Layer Down", lambda: self._move(-1), size=15))
+        self.btn_add_layer = tool_button("plus", "Add Layer...", self._show_add_menu, size=14)
+        self.btn_dup_layer = tool_button("duplicate", "Duplicate Layer", self._duplicate, size=14)
+        self.btn_more_layer = tool_button("more", "More Layer Actions", self._show_more_menu, size=14)
+        bar.addWidget(self.btn_add_layer)
+        bar.addWidget(self.btn_dup_layer)
+        bar.addWidget(self.btn_more_layer)
         bar.addStretch(1)
-        bar.addWidget(tool_button("trash", "Delete Layer", self._delete, size=15))
+        bar.addWidget(tool_button("trash", "Delete Layer", self._delete, size=14))
         lay.addLayout(bar)
+
+    def _show_add_menu(self) -> None:
+        menu = QMenu(self)
+        menu.addAction(icons.icon("layer_raster"), "New Raster Layer", self._add_raster)
+        menu.addAction(icons.icon("layer_vector"), "New Vector Layer", self._add_vector)
+        menu.addSeparator()
+        menu.addAction(icons.icon("group"), "Group Selected Layers", self._group_selected)
+        menu.exec(self.btn_add_layer.mapToGlobal(self.btn_add_layer.rect().topLeft()))
+
+    def _show_more_menu(self) -> None:
+        menu = QMenu(self)
+        menu.addAction(icons.icon("arrange_up"), "Move Layer Up", lambda: self._move(1))
+        menu.addAction(icons.icon("arrange_down"), "Move Layer Down", lambda: self._move(-1))
+        menu.addSeparator()
+        menu.addAction(icons.icon("group"), "Group Selected", self._group_selected)
+        menu.addAction(icons.icon("ungroup"), "Ungroup Active Group", self._ungroup_active)
+        menu.exec(self.btn_more_layer.mapToGlobal(self.btn_more_layer.rect().topLeft()))
+
+    def _show_layer_context_menu(self, pos) -> None:
+        if not self.ctrl:
+            return
+        item = self.tree.itemAt(pos)
+        menu = QMenu(self)
+        if item is not None:
+            lyr = self.ctrl.doc.get(item.data(0, Qt.ItemDataRole.UserRole))
+            if lyr is not None:
+                menu.addAction("Rename...", lambda: self._on_rename(item, 0))
+                menu.addAction(icons.icon("duplicate"), "Duplicate", self._duplicate)
+                menu.addSeparator()
+                menu.addAction(icons.icon("arrange_up"), "Move Up", lambda: self._move(1))
+                menu.addAction(icons.icon("arrange_down"), "Move Down", lambda: self._move(-1))
+                menu.addSeparator()
+                menu.addAction(icons.icon("group"), "Group Selected", self._group_selected)
+                if isinstance(lyr, GroupLayer):
+                    menu.addAction(icons.icon("ungroup"), "Ungroup", self._ungroup_active)
+                menu.addSeparator()
+                menu.addAction(icons.icon("eye_off" if lyr.visible else "eye"), "Hide" if lyr.visible else "Show", lambda: self._on_item_clicked(item, 1))
+                menu.addAction(icons.icon("unlock" if lyr.locked else "lock"), "Unlock" if lyr.locked else "Lock", lambda: self._on_item_clicked(item, 2))
+                menu.addSeparator()
+                menu.addAction(icons.icon("trash"), "Delete Layer", self._delete)
+                menu.exec(self.tree.viewport().mapToGlobal(pos))
+                return
+        menu.addAction(icons.icon("layer_raster"), "New Raster Layer", self._add_raster)
+        menu.addAction(icons.icon("layer_vector"), "New Vector Layer", self._add_vector)
+        menu.exec(self.tree.viewport().mapToGlobal(pos))
 
     def set_controller(self, ctrl: DocumentController | None) -> None:
         if self.ctrl is not None:

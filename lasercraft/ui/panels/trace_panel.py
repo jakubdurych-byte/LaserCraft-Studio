@@ -1,4 +1,4 @@
-"""Advanced Image-to-Vector Tracing panel with live overlay & editable vector output."""
+"""Image-to-Vector Tracing panel with clean workflow & progressive disclosure."""
 
 from __future__ import annotations
 
@@ -8,10 +8,14 @@ from lasercraft.core.controller import DocumentController
 from lasercraft.core.document import VectorLayer
 from lasercraft.core.tasks import TaskManager
 from lasercraft.ui.canvas import StudioCanvas
-from lasercraft.ui.widgets.common import PanelPage, SliderRow, button, combo, hint
+from lasercraft.ui.widgets.common import PanelPage, SliderRow, button, combo, hbox, hint
+
+_COLOR_MODES = {"color_separation", "multicolor", "photo_simplify"}
 
 
 class TracePanel(PanelPage):
+    """Focused Vector Trace workflow: Method + primary slider -> Preview / Apply / Cancel, Advanced collapsed."""
+
     def __init__(self, canvas: StudioCanvas, tasks: TaskManager, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.canvas = canvas
@@ -20,50 +24,66 @@ class TracePanel(PanelPage):
         self._last_layers: list[VectorLayer] = []
         self._last_svg: str | None = None
 
-        s_mode = self.section("Vector Tracing Engine", True)
+        # --- Basic Trace Controls ---
+        s_mode = self.section("Vector Trace", True)
         self.cmb_mode = combo([
             ("B&W Silhouette", "silhouette"),
-            ("Vector Outlines (Laser Cut)", "outlines"),
-            ("Centerline (Single-Line)", "centerline"),
+            ("Laser Outlines", "outlines"),
+            ("Single-Line Centerline", "centerline"),
             ("Edge Contours", "edges"),
-            ("Color Separation (Layered)", "color_separation"),
-            ("Multi-Color Vectorization", "multicolor"),
-            ("Sketch Tracing", "sketch"),
-            ("Logo Tracing (Crisp)", "logo"),
-            ("Photograph Simplification", "photo_simplify"),
-        ], "silhouette")
+            ("Color Separation", "color_separation"),
+            ("Multi-Color", "multicolor"),
+            ("Sketch", "sketch"),
+            ("Crisp Logo", "logo"),
+            ("Photo Simplify", "photo_simplify"),
+        ], "silhouette", on_change=self._on_mode_changed)
         s_mode.addRow("Method", self.cmb_mode)
 
         self.sl_thresh = SliderRow("Threshold", 1, 254, 140)
-        self.sl_detail = SliderRow("Detail Level", 10, 100, 70, suffix="%")
-        self.sl_colors = SliderRow("Number of Colors", 2, 24, 6)
-        self.sl_noise = SliderRow("Noise Filter (Min Speckle)", 0, 80, 4, suffix=" px")
-        self.sl_smooth = SliderRow("Smoothing", 0.0, 1.34, 1.0, decimals=2)
-        self.sl_corner = SliderRow("Corner Preservation", 0, 100, 50, suffix="%")
-        self.sl_minpath = SliderRow("Min Path Size", 0.0, 50.0, 4.0, decimals=1, suffix=" px")
-        self.sl_simplify = SliderRow("Simplification", 0.0, 5.0, 0.8, decimals=2)
-        self.sl_stroke = SliderRow("Stroke Width", 0.2, 10.0, 1.2, decimals=1, suffix=" px")
-        for w in (self.sl_thresh, self.sl_detail, self.sl_colors, self.sl_noise,
-                  self.sl_smooth, self.sl_corner, self.sl_minpath, self.sl_simplify, self.sl_stroke):
+        self.sl_colors = SliderRow("Colors", 2, 24, 6)
+        self.sl_detail = SliderRow("Detail", 10, 100, 70, suffix="%")
+        for w in (self.sl_thresh, self.sl_colors, self.sl_detail):
             s_mode.addWidget(w)
             w.valueChanged.connect(self._invalidate_cache)
         self.cmb_mode.currentIndexChanged.connect(self._invalidate_cache)
 
+        self.lbl_stats = hint("Preview the vector trace before applying to a new layer.")
+        s_mode.addWidget(self.lbl_stats)
+
+        self.btn_preview = button("Preview", "eye", self._preview_trace)
+        self.btn_apply = button("Apply", "check", self._commit_trace, primary=True)
+        self.btn_cancel = button("Cancel", on_click=self._clear_overlay)
+        self.btn_cancel.setEnabled(False)
+        s_mode.addLayout(hbox(self.btn_preview, self.btn_apply, self.btn_cancel, spacing=5))
+
+        # --- Progressive Disclosure: Advanced Parameters ---
+        s_adv = self.section("Advanced Options", False)
+        self.sl_noise = SliderRow("Noise Filter", 0, 80, 4, suffix=" px")
+        self.sl_smooth = SliderRow("Smoothing", 0.0, 1.34, 1.0, decimals=2)
+        self.sl_corner = SliderRow("Corner Keep", 0, 100, 50, suffix="%")
+        self.sl_minpath = SliderRow("Min Path Size", 0.0, 50.0, 4.0, decimals=1, suffix=" px")
+        self.sl_simplify = SliderRow("Simplification", 0.0, 5.0, 0.8, decimals=2)
+        self.sl_stroke = SliderRow("Stroke Width", 0.2, 10.0, 1.2, decimals=1, suffix=" px")
+        for w in (self.sl_noise, self.sl_smooth, self.sl_corner, self.sl_minpath, self.sl_simplify, self.sl_stroke):
+            s_adv.addWidget(w)
+            w.valueChanged.connect(self._invalidate_cache)
+
         self.chk_curves = QCheckBox("Fit Smooth Bézier Curves")
         self.chk_curves.setChecked(True)
         self.chk_invert = QCheckBox("Invert Trace (Light Areas)")
-        self.chk_rmbg = QCheckBox("Remove Background Before Tracing")
-        self.chk_cleanup = QCheckBox("Auto Path Cleanup && Optimization")
+        self.chk_rmbg = QCheckBox("Remove Background First")
+        self.chk_cleanup = QCheckBox("Auto Path Cleanup")
         self.chk_cleanup.setChecked(True)
         for w in (self.chk_curves, self.chk_invert, self.chk_rmbg, self.chk_cleanup):
-            s_mode.addWidget(w)
+            s_adv.addWidget(w)
             w.toggled.connect(self._invalidate_cache)
 
-        self.lbl_stats = hint("Click 'Preview Trace' to generate live vector preview.")
-        s_mode.addWidget(self.lbl_stats)
-        s_mode.addWidget(button("Preview Trace Overlay", "ws_trace", self._preview_trace))
-        s_mode.addWidget(button("Trace to Editable Vector Layer", "check", self._commit_trace, primary=True))
-        s_mode.addWidget(button("Clear Overlay", "close", self._clear_overlay))
+        self._on_mode_changed(self.cmb_mode.currentData())
+
+    def _on_mode_changed(self, mode: str) -> None:
+        is_color = mode in _COLOR_MODES
+        self.sl_colors.setVisible(is_color)
+        self.sl_thresh.setVisible(not is_color)
 
     def _invalidate_cache(self, *_args) -> None:
         self._last_layers = []
@@ -72,6 +92,8 @@ class TracePanel(PanelPage):
     def _clear_overlay(self) -> None:
         self._invalidate_cache()
         self.canvas.set_overlay_image(None)
+        self.btn_cancel.setEnabled(False)
+        self.lbl_stats.setText("Preview cleared.")
 
     def set_controller(self, ctrl: DocumentController | None) -> None:
         if self.ctrl is not None:
@@ -82,7 +104,8 @@ class TracePanel(PanelPage):
         self.ctrl = ctrl
         self._last_layers = []
         self._last_svg = None
-        self.lbl_stats.setText("Click 'Preview Trace' to generate live vector preview.")
+        self.btn_cancel.setEnabled(False)
+        self.lbl_stats.setText("Preview the vector trace before applying to a new layer.")
         self.canvas.set_overlay_image(None)
         if ctrl is not None:
             ctrl.changed.connect(self._invalidate_cache)
@@ -122,10 +145,10 @@ class TracePanel(PanelPage):
             layers, svg_str, stats = result
             self._last_layers = layers
             self._last_svg = svg_str
+            self.btn_cancel.setEnabled(True)
             self.lbl_stats.setText(
-                f"Traced: {stats.get('paths', 0)} paths  •  {stats.get('nodes', 0)} nodes  •  {len(layers)} layer(s)"
+                f"{stats.get('paths', 0)} paths  ·  {stats.get('nodes', 0)} nodes  ·  {len(layers)} layer(s)"
             )
-            # Render preview overlay
             from lasercraft.core.render import composite_document
             from lasercraft.core.document import Document
 
@@ -159,7 +182,7 @@ class TracePanel(PanelPage):
             if not target_ctrl or target_ctrl is not self.ctrl:
                 return
             layers, _svg, stats = result
-            self.lbl_stats.setText(f"Created {len(layers)} vector layer(s) ({stats.get('paths', 0)} paths).")
+            self.lbl_stats.setText(f"Created {len(layers)} layer(s) ({stats.get('paths', 0)} paths).")
             self._add_layers(layers)
 
         self.tasks.run(
@@ -175,6 +198,7 @@ class TracePanel(PanelPage):
         if not self.ctrl:
             return
         self.canvas.set_overlay_image(None)
+        self.btn_cancel.setEnabled(False)
         with self.ctrl.edit("Trace Image to Vector"):
             for lyr in layers:
                 clone = lyr.clone(fresh_id=True)

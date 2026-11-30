@@ -77,6 +77,7 @@ def _human_step_label(index: int, step: BatchStep) -> str:
 class BatchWorkspace(QWidget):
     """Full-screen studio workspace for batch image conversion & multi-step pipelines."""
 
+    backRequested = pyqtSignal()
     _itemUpdated = pyqtSignal(int, object)
 
     def __init__(self, tasks: TaskManager, parent: QWidget | None = None) -> None:
@@ -95,11 +96,12 @@ class BatchWorkspace(QWidget):
         # Clean Integrated Header Bar
         hdr = QWidget()
         hdr.setObjectName("InspectorHeader")
-        hdr.setFixedHeight(44)
+        hdr.setFixedHeight(40)
         top = QHBoxLayout(hdr)
-        top.setContentsMargins(16, 0, 16, 0)
+        top.setContentsMargins(12, 0, 14, 0)
         top.setSpacing(8)
 
+        top.addWidget(button("← Back", None, self.backRequested.emit, tertiary=True))
         title = QLabel("Batch Automation")
         title.setObjectName("SubHeading")
         top.addWidget(title)
@@ -159,38 +161,44 @@ class BatchWorkspace(QWidget):
         self.step_list.setMaximumHeight(136)
         s_steps.addWidget(self.step_list)
         self.cmb_add_step = combo([
-            ("Remove Background (AI)", "remove_bg"),
+            ("Remove Background", "remove_bg"),
             ("Auto-Trim Borders", "auto_trim"),
             ("Resize Image", "resize"),
-            ("AI Upscale & Enhance (2×)", "enhance"),
+            ("Upscale & Enhance (2×)", "enhance"),
             ("Laser Engraving Dither", "laser_prep"),
             ("Vectorize to SVG", "trace_svg"),
         ], "remove_bg")
-        self.cmb_add_step.setMinimumWidth(172)
         self.btn_add_step = button("Add", "plus", self._add_step)
         self.btn_rm_step = button("Remove", "trash", self._remove_step, tertiary=True)
-        s_steps.addLayout(hbox(
-            self.cmb_add_step,
-            self.btn_add_step,
-            self.btn_rm_step,
-            spacing=5,
-        ))
+        step_row = QHBoxLayout()
+        step_row.setContentsMargins(0, 0, 0, 0)
+        step_row.setSpacing(5)
+        step_row.addWidget(self.cmb_add_step, 1)
+        step_row.addWidget(self.btn_add_step)
+        step_row.addWidget(self.btn_rm_step)
+        s_steps.addLayout(step_row)
 
-        s_exp = right.section("2. Output & Conversion", True)
+        s_exp = right.section("2. Output", True)
         self.cmb_fmt = combo([(f"{f.code} ({f.ext})", f.code) for f in EXPORT_FORMATS], "WEBP")
         s_exp.addRow("Format", self.cmb_fmt)
         self.sl_qual = SliderRow("Quality", 10, 100, 90, suffix="%")
         s_exp.addWidget(self.sl_qual)
+        out_row = QWidget()
+        self.ed_outdir = QLineEdit(os.path.expanduser("~/LaserCraft_Export"))
+        out_row.setLayout(hbox(self.ed_outdir, button("...", on_click=self._pick_outdir), spacing=5))
+        s_exp.addRow("Output Dir", out_row)
+
+        s_adv = right.section("Advanced Output Options", False)
         self.chk_meta = QCheckBox("Preserve Metadata (EXIF / ICC)")
         self.chk_meta.setChecked(True)
-        s_exp.addWidget(self.chk_meta)
+        s_adv.addWidget(self.chk_meta)
         self.cmb_profile = combo([("Preserve ICC", "preserve"), ("Convert to sRGB", "srgb"), ("Strip Profile", "strip")], "preserve")
-        s_exp.addRow("Color Profile", self.cmb_profile)
+        s_adv.addRow("Color Profile", self.cmb_profile)
 
         self.chk_resize = QCheckBox("Resize Output")
-        s_exp.addWidget(self.chk_resize)
+        s_adv.addWidget(self.chk_resize)
         self.cmb_rpreset = combo([(lbl, sz) for lbl, sz in RESIZE_PRESETS], None, self._on_resize_preset)
-        s_exp.addRow("Size Preset", self.cmb_rpreset)
+        s_adv.addRow("Size Preset", self.cmb_rpreset)
         self.sp_rw = QSpinBox()
         self.sp_rw.setRange(0, 16000)
         self.sp_rw.setValue(1920)
@@ -199,19 +207,14 @@ class BatchWorkspace(QWidget):
         self.sp_rh.setValue(1080)
         rw_box = QWidget()
         rw_box.setLayout(hbox(self.sp_rw, QLabel("×"), self.sp_rh, spacing=6))
-        s_exp.addRow("W × H", rw_box)
-        self.chk_aspect = QCheckBox("Maintain Aspect Ratio")
+        s_adv.addRow("W × H", rw_box)
+        self.chk_aspect = QCheckBox("Keep Aspect Ratio")
         self.chk_aspect.setChecked(True)
-        s_exp.addWidget(self.chk_aspect)
+        s_adv.addWidget(self.chk_aspect)
 
         self.ed_template = QLineEdit("{name}")
         self.ed_template.setToolTip("Tokens: {name}, {fmt}, {ext}, {w}, {h}, {index}, {date}")
-        s_exp.addRow("Filename", self.ed_template)
-
-        out_row = QWidget()
-        self.ed_outdir = QLineEdit(os.path.expanduser("~/LaserCraft_Export"))
-        out_row.setLayout(hbox(self.ed_outdir, button("...", on_click=self._pick_outdir), spacing=5))
-        s_exp.addRow("Output Dir", out_row)
+        s_adv.addRow("Filename", self.ed_template)
 
         splitter.addWidget(right)
         splitter.setSizes([720, 360])

@@ -462,9 +462,9 @@ class AnimatedCollapsibleSection(QWidget):
 
         self.body = QWidget()
         self.body_layout = QVBoxLayout(self.body)
-        sp = max(8, theme.current().panel_spacing)
-        self.body_layout.setContentsMargins(sp + 4, 4, sp + 4, sp + 4)
-        self.body_layout.setSpacing(max(6, theme.current().ui_spacing))
+        sp = max(6, min(10, theme.current().panel_spacing))
+        self.body_layout.setContentsMargins(sp + 2, 3, sp + 2, sp + 2)
+        self.body_layout.setSpacing(max(5, min(7, theme.current().ui_spacing)))
         lay.addWidget(self.body)
 
         self.header.setIcon(icons.icon("chevron_down" if expanded else "chevron_right"))

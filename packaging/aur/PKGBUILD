@@ -1,6 +1,6 @@
 # Maintainer: Jakub Durych <jakubdurych-byte@users.noreply.github.com>
 pkgname=lasercraft-studio-bin
-pkgver=2.2.2
+pkgver=2.3.0
 pkgrel=1
 pkgdesc="Professional graphics, raster, vector & laser preparation suite (standalone binary)"
 arch=('x86_64')

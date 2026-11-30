@@ -1621,11 +1621,11 @@ def build_stylesheet(
     bw = max(0, p.border_width)
     focus_bw = max(2, bw + 1) if high_contrast_focus else max(1, bw)
 
-    btn_h = max(20, int(round((p.button_height - 9) * d_scale)))
-    pad_v = max(2, int(round(4 * d_scale)))
-    pad_h = max(7, int(round(11 * d_scale)))
-    input_pv = max(2, int(round(4 * d_scale)))
-    input_ph = max(6, int(round(8 * d_scale)))
+    btn_h = max(18, int(round((p.button_height - 10) * d_scale)))
+    pad_v = max(2, int(round(3 * d_scale)))
+    pad_h = max(7, int(round(10 * d_scale)))
+    input_pv = max(2, int(round(3 * d_scale)))
+    input_ph = max(6, int(round(7 * d_scale)))
 
     # Tactile primary action: clean solid accent (with subtle top highlight) unless theme explicitly uses gradients
     if p.gradient_enabled:
@@ -1661,13 +1661,9 @@ def build_stylesheet(
         card_bg = p.panel_alt
         card_border = f"1px solid {p.divider}"
 
-    topbar_bg = (
-        f"qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {p.window}, stop:0.45 {mix_colors(p.window, p.accent, 0.05)}, stop:1 {p.window})"
-        if p.ambient_glow
-        else p.window
-    )
+    topbar_bg = p.window
     rail_bg = p.sidebar
-    hud_bg = rgba_css(p.panel_alt, 0.94 if p.dark else 0.96)
+    hud_bg = rgba_css(p.panel, 0.92 if p.dark else 0.96)
     subtle_accent_bg = rgba_css(p.accent, 0.14 if p.dark else 0.11)
     subtle_accent_hover = rgba_css(p.accent, 0.22 if p.dark else 0.16)
     subtle_text_hover = rgba_css(p.text, 0.06 if p.dark else 0.05)
@@ -1969,13 +1965,30 @@ QToolButton#WorkspaceTab:checked {{
 /* ==================== Floating Canvas HUD & Selection Bar ==================== */
 QFrame#FloatingHUD {{
     background: {hud_bg};
+    border: 1px solid {p.border};
+    border-radius: {max(8, r + 2)}px;
+}}
+QFrame#FloatingHUD QToolButton:checked {{
+    background: {subtle_text_hover};
     border: 1px solid {p.border_strong};
-    border-radius: {max(10, r + 4)}px;
+    color: {p.text};
 }}
 QFrame#FloatingContextBar {{
     background: {hud_bg};
-    border: 1px solid {p.border_strong};
+    border: 1px solid {p.border};
     border-radius: {max(8, r + 2)}px;
+}}
+
+QLabel#SaveStatus {{
+    color: {p.text_faint};
+    font-size: {max(10, fpx - 1)}px;
+    padding: 0 4px;
+}}
+QLabel#SaveStatusDirty {{
+    color: {p.warning};
+    font-size: {max(10, fpx - 1)}px;
+    font-weight: 600;
+    padding: 0 4px;
 }}
 
 /* ==================== Home Screen & Editorial Surfaces ==================== */
@@ -2271,6 +2284,28 @@ QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabl
 QSpinBox, QDoubleSpinBox {{
     font-family: {mfamily};
     font-size: {max(10, fpx - 1)}px;
+}}
+QSpinBox#CleanSpin, QDoubleSpinBox#CleanSpin {{
+    padding: 2px 6px;
+    background: {rgba_css(p.field, 0.72)};
+    border-color: {p.divider};
+}}
+QSpinBox#CleanSpin:hover, QDoubleSpinBox#CleanSpin:hover,
+QSpinBox#CleanSpin:focus, QDoubleSpinBox#CleanSpin:focus {{
+    background: {p.field};
+    border-color: {p.border_strong};
+}}
+QSpinBox#CleanSpin::up-button, QSpinBox#CleanSpin::down-button,
+QDoubleSpinBox#CleanSpin::up-button, QDoubleSpinBox#CleanSpin::down-button {{
+    width: 0px;
+    height: 0px;
+    border: none;
+}}
+QSpinBox#CleanSpin::up-arrow, QSpinBox#CleanSpin::down-arrow,
+QDoubleSpinBox#CleanSpin::up-arrow, QDoubleSpinBox#CleanSpin::down-arrow {{
+    image: none;
+    width: 0px;
+    height: 0px;
 }}
 QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
     width: 14px;

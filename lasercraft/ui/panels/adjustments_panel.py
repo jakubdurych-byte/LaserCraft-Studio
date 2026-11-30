@@ -1,4 +1,4 @@
-"""Non-destructive Raster Adjustments & Filters panel."""
+"""Non-destructive Raster Adjustments panel with clean Basic vs Advanced progressive disclosure."""
 
 from __future__ import annotations
 
@@ -6,31 +6,43 @@ from PyQt6.QtWidgets import QCheckBox, QWidget
 
 from lasercraft.core.controller import DocumentController
 from lasercraft.core.document import AdjustmentEntry, RasterLayer
-from lasercraft.ui.widgets.common import PanelPage, SliderRow, button, combo, hbox
+from lasercraft.ui.widgets.common import PanelPage, SliderRow, button, hbox
 
 
 class AdjustmentsPanel(PanelPage):
-    """Live, non-destructive adjustment controls bound to the active RasterLayer."""
+    """Live non-destructive adjustments: 4 basic sliders up front, advanced controls neatly collapsed."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.ctrl: DocumentController | None = None
         self._syncing = False
 
-        # --- Light & Color ---
-        s_basic = self.section("Tone & Color (Non-Destructive)", True)
+        # --- Basic Light & Color (only the 4 everyday sliders!) ---
+        s_basic = self.section("Tone & Color", True)
         self.sl_bright = SliderRow("Brightness", -100, 100, 0)
         self.sl_contrast = SliderRow("Contrast", -100, 100, 0)
+        self.sl_sat = SliderRow("Saturation", -100, 100, 0)
+        self.sl_temp = SliderRow("Temperature", -100, 100, 0)
+        for sl in (self.sl_bright, self.sl_contrast, self.sl_sat, self.sl_temp):
+            s_basic.addWidget(sl)
+            sl.valueChanged.connect(self._preview_basic)
+            sl.valueCommitted.connect(lambda _v: self._commit("Adjust Tone & Color"))
+
+        s_basic.addLayout(hbox(
+            button("Reset", on_click=self._reset_all),
+            button("Apply", "check", self._bake, primary=True),
+            spacing=6,
+        ))
+
+        # --- Progressive Disclosure: Fine Tone & Color ---
+        s_fine = self.section("Fine Color & Exposure", False)
         self.sl_exposure = SliderRow("Exposure", -3.0, 3.0, 0.0, decimals=2, suffix=" EV")
         self.sl_gamma = SliderRow("Gamma", 0.2, 3.0, 1.0, decimals=2)
-        self.sl_sat = SliderRow("Saturation", -100, 100, 0)
         self.sl_vib = SliderRow("Vibrance", -100, 100, 0)
         self.sl_hue = SliderRow("Hue", -180, 180, 0, suffix="°")
-        self.sl_temp = SliderRow("Temperature", -100, 100, 0)
         self.sl_tint = SliderRow("Tint", -100, 100, 0)
-        for sl in (self.sl_bright, self.sl_contrast, self.sl_exposure, self.sl_gamma,
-                   self.sl_sat, self.sl_vib, self.sl_hue, self.sl_temp, self.sl_tint):
-            s_basic.addWidget(sl)
+        for sl in (self.sl_exposure, self.sl_gamma, self.sl_vib, self.sl_hue, self.sl_tint):
+            s_fine.addWidget(sl)
             sl.valueChanged.connect(self._preview_basic)
             sl.valueCommitted.connect(lambda _v: self._commit("Adjust Tone & Color"))
 
@@ -38,9 +50,9 @@ class AdjustmentsPanel(PanelPage):
         s_sh = self.section("Shadows, Highlights & Levels", False)
         self.sl_shadows = SliderRow("Shadows", -100, 100, 0)
         self.sl_highlights = SliderRow("Highlights", -100, 100, 0)
-        self.sl_lvl_black = SliderRow("Levels Black", 0, 250, 0)
-        self.sl_lvl_mid = SliderRow("Levels Midtone", 0.2, 3.0, 1.0, decimals=2)
-        self.sl_lvl_white = SliderRow("Levels White", 5, 255, 255)
+        self.sl_lvl_black = SliderRow("Black Point", 0, 250, 0)
+        self.sl_lvl_mid = SliderRow("Midtone", 0.2, 3.0, 1.0, decimals=2)
+        self.sl_lvl_white = SliderRow("White Point", 5, 255, 255)
         for sl in (self.sl_shadows, self.sl_highlights):
             s_sh.addWidget(sl)
             sl.valueChanged.connect(self._preview_sh)
@@ -52,7 +64,7 @@ class AdjustmentsPanel(PanelPage):
 
         # --- Detail, Blur & Noise ---
         s_det = self.section("Sharpen, Blur & Noise", False)
-        self.sl_sharpen = SliderRow("Sharpen Amount", 0.0, 3.0, 0.0, decimals=2)
+        self.sl_sharpen = SliderRow("Sharpen", 0.0, 3.0, 0.0, decimals=2)
         self.sl_gblur = SliderRow("Gaussian Blur", 0.0, 30.0, 0.0, decimals=1, suffix=" px")
         self.sl_mblur = SliderRow("Motion Blur", 0, 60, 0, suffix=" px")
         self.sl_denoise = SliderRow("Noise Reduction", 0, 100, 0)
@@ -71,19 +83,19 @@ class AdjustmentsPanel(PanelPage):
             sl.valueCommitted.connect(lambda _v, l=lbl: self._commit(l))
 
         # --- Creative & B&W Threshold ---
-        s_fx = self.section("Effects & Threshold", False)
-        self.chk_bw = QCheckBox("B&&W Threshold Mode")
+        s_fx = self.section("B&W & Effects", False)
+        self.chk_bw = QCheckBox("B&&W Threshold")
         self.sl_thresh = SliderRow("Threshold", 0, 255, 140)
         self.chk_adapt = QCheckBox("Adaptive Threshold")
         self.chk_trans_w = QCheckBox("Transparent White")
-        self.sl_poster = SliderRow("Posterize Levels (0=Off)", 0, 16, 0)
+        self.sl_poster = SliderRow("Posterize", 0, 16, 0)
         self.sl_sepia = SliderRow("Sepia", 0, 100, 0, suffix="%")
         self.chk_gray = QCheckBox("Grayscale")
         self.chk_invert = QCheckBox("Invert Colors")
         for w in (self.chk_bw, self.sl_thresh, self.chk_adapt, self.chk_trans_w,
                   self.sl_poster, self.sl_sepia, self.chk_gray, self.chk_invert):
             s_fx.addWidget(w)
-        self.chk_bw.toggled.connect(self._commit_thresh)
+        self.chk_bw.toggled.connect(self._on_bw_toggled)
         self.sl_thresh.valueChanged.connect(self._preview_thresh)
         self.sl_thresh.valueCommitted.connect(self._commit_thresh_slider)
         self.chk_adapt.toggled.connect(self._commit_thresh)
@@ -94,13 +106,16 @@ class AdjustmentsPanel(PanelPage):
         self.sl_sepia.valueCommitted.connect(lambda _v: self._commit("Sepia"))
         self.chk_gray.toggled.connect(lambda on: (self._set_adj("grayscale", {} if on else None), self._commit("Grayscale")))
         self.chk_invert.toggled.connect(lambda on: (self._set_adj("invert", {} if on else None), self._commit("Invert Colors")))
+        self._sync_thresh_visibility(False)
 
-        # --- Stack actions ---
-        s_act = self.section("Adjustment Stack", True)
-        s_act.addLayout(hbox(
-            button("Reset All", on_click=self._reset_all),
-            button("Bake to Pixels", "check", self._bake, primary=True),
-        ))
+    def _sync_thresh_visibility(self, enabled: bool) -> None:
+        self.sl_thresh.setVisible(enabled)
+        self.chk_adapt.setVisible(enabled)
+        self.chk_trans_w.setVisible(enabled)
+
+    def _on_bw_toggled(self, on: bool) -> None:
+        self._sync_thresh_visibility(on)
+        self._commit_thresh()
 
     def set_controller(self, ctrl: DocumentController | None) -> None:
         if self.ctrl is not None:
@@ -251,6 +266,7 @@ class AdjustmentsPanel(PanelPage):
 
             th = self._find_entry(lyr, "threshold")
             self.chk_bw.setChecked(th is not None)
+            self._sync_thresh_visibility(th is not None)
             if th:
                 self.sl_thresh.setValue(th.params.get("value", 140))
                 self.chk_adapt.setChecked(bool(th.params.get("adaptive", False)))

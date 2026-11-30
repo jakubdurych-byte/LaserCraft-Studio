@@ -1158,3 +1158,23 @@ class TextTool(_VectorCreateTool):
         sp.valueChanged.connect(lambda v: setattr(self, "font_size", v))
         lay.insertWidget(lay.count() - 1, sp)
         return w
+
+
+class TraceTool(CanvasTool):
+    """Dedicated toolbar entry point for the contextual Image-to-Vector Trace workflow."""
+
+    id = "trace_tool"
+    name = "Trace"
+    icon_name = "ws_trace"
+    shortcut = "X"
+    group = "trace"
+    tooltip = "Trace image to editable vector paths (X)"
+
+    def cursor(self):
+        return Qt.CursorShape.CrossCursor
+
+    def mouse_press(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
+        if event.button() == Qt.MouseButton.LeftButton and self.canvas.doc:
+            self.statusMessage.emit("Adjust trace settings in the Trace panel, then Preview or Apply.")
+            return True
+        return False

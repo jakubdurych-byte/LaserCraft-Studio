@@ -104,6 +104,7 @@ class StudioCanvas(QWidget):
         self.snap_to_objects: bool = p.snap_to_objects
         self.backdrop: str = p.canvas_backdrop
         self.show_hud: bool = p.show_floating_hud
+        self.show_floating_selection_bar: bool = False
 
         self._drag_hover: bool = False
         self._welcome_hits: list[tuple[QRectF, str, Any]] = []
@@ -150,15 +151,15 @@ class StudioCanvas(QWidget):
         self.hud = QFrame(self)
         self.hud.setObjectName("FloatingHUD")
         lay = QHBoxLayout(self.hud)
-        lay.setContentsMargins(6, 3, 6, 3)
-        lay.setSpacing(2)
+        lay.setContentsMargins(5, 2, 5, 2)
+        lay.setSpacing(1)
 
         def _hud_btn(ic: str, tip: str, fn, checkable: bool = False) -> QToolButton:
             b = QToolButton(self.hud)
             b.setObjectName("Flat")
             b.setIcon(icons.icon(ic))
-            b.setIconSize(QSize(14, 14))
-            b.setFixedSize(26, 26)
+            b.setIconSize(QSize(13, 13))
+            b.setFixedSize(24, 24)
             b.setToolTip(tip)
             b.setCheckable(checkable)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -175,27 +176,20 @@ class StudioCanvas(QWidget):
         self.hud_zoom_btn = QToolButton(self.hud)
         self.hud_zoom_btn.setObjectName("Flat")
         self.hud_zoom_btn.setText("100%")
-        self.hud_zoom_btn.setFixedHeight(26)
-        self.hud_zoom_btn.setMinimumWidth(48)
+        self.hud_zoom_btn.setFixedHeight(24)
+        self.hud_zoom_btn.setMinimumWidth(44)
         self.hud_zoom_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.hud_zoom_btn.setToolTip("Choose Zoom Level")
+        self.hud_zoom_btn.setToolTip("Zoom Level")
         self.hud_zoom_btn.clicked.connect(self._show_zoom_popup)
         lay.addWidget(self.hud_zoom_btn)
 
         lay.addWidget(_hud_btn("plus", "Zoom In (Ctrl+=)", lambda: _zoom_step(1.25)))
         lay.addWidget(_hud_btn("fit", "Fit to Screen (Ctrl+0)", lambda: self.fit_to_screen(animate=True)))
 
-        lay.addWidget(vdivider(16))
+        lay.addWidget(vdivider(14))
 
-        self.hud_grid = _hud_btn("grid", "Toggle Grid (Ctrl+')", self._toggle_grid, checkable=True)
-        self.hud_guides = _hud_btn("guides", "Toggle Guides (Ctrl+;)", self._toggle_guides, checkable=True)
-        self.hud_rulers = _hud_btn("ruler", "Toggle Rulers (Ctrl+R)", self._toggle_rulers, checkable=True)
-        self.hud_snap = _hud_btn("magnet", "Toggle Object Snapping", self._toggle_snap, checkable=True)
-        self.hud_backdrop = _hud_btn("checker", "Cycle Artboard Backdrop (Checker / Dark / Gray / White)", self._cycle_backdrop)
-        self.hud_env = _hud_btn("canvas_env", "Customize Canvas Surround Environment", self._show_env_popup)
-
-        for b in (self.hud_grid, self.hud_guides, self.hud_rulers, self.hud_snap, self.hud_backdrop, self.hud_env):
-            lay.addWidget(b)
+        self.hud_view_btn = _hud_btn("grid", "Canvas View Options (Grid, Guides, Rulers, Snap, Backdrop)", self._show_view_options_popup)
+        lay.addWidget(self.hud_view_btn)
 
         self.hud.adjustSize()
 
@@ -259,7 +253,7 @@ class StudioCanvas(QWidget):
             b.clicked.connect(lambda _=False, a=action: self.quickActionRequested.emit(a))
             return b
 
-        if shapes:
+        if shapes and self.show_floating_selection_bar:
             lbl = QLabel(f"{len(shapes)} selected" if len(shapes) > 1 else shapes[0].display_name())
             lbl.setObjectName("AccentBadge")
             self._ctx_lay.addWidget(lbl)
@@ -299,10 +293,6 @@ class StudioCanvas(QWidget):
         self.hud.setVisible(has_doc and self.show_hud)
         if has_doc:
             self.hud_zoom_btn.setText(f"{int(round(self._zoom * 100))}%")
-            self.hud_grid.setChecked(self.show_grid)
-            self.hud_guides.setChecked(self.show_guides)
-            self.hud_rulers.setChecked(self.show_rulers)
-            self.hud_snap.setChecked(self.snap_to_objects)
             self.hud.resize(self.hud.sizeHint())
         self._rebuild_context_bar()
         self._reposition_overlays()
@@ -312,8 +302,8 @@ class StudioCanvas(QWidget):
         r = int(self.ruler_offset)
         if self.hud.isVisible():
             self.hud.resize(self.hud.sizeHint())
-            hx = max(r + 10, (w + r - self.hud.width()) // 2)
-            hy = max(r + 10, h - self.hud.height() - 14)
+            hx = max(r + 12, w - self.hud.width() - 14)
+            hy = max(r + 12, h - self.hud.height() - 12)
             self.hud.move(hx, hy)
             self.hud.raise_()
         if self.ctx_bar.isVisible():
@@ -332,6 +322,11 @@ class StudioCanvas(QWidget):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._reposition_overlays()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._reposition_overlays()
+        QTimer.singleShot(0, self._reposition_overlays)
 
     def _show_zoom_popup(self) -> None:
         menu = QMenu(self)
@@ -379,29 +374,43 @@ class StudioCanvas(QWidget):
         self.viewFlagsChanged.emit()
         self.update()
 
-    def _show_env_popup(self) -> None:
+    def _show_view_options_popup(self) -> None:
         menu = QMenu(self)
-        cur_env = preferences.current().canvas_environment
-        envs = [
-            ("Match Theme Default", "theme"),
-            ("Studio Matte", "studio_matte"),
-            ("Optical Micro-Dots", "micro_dots"),
-            ("Blueprint Drafting Grid", "blueprint"),
-            ("Darkroom Vignette", "vignette"),
-            ("Pure Flat Clean", "clean"),
-        ]
-        for label, key in envs:
-            act = menu.addAction(label)
+        for label, ic, checked, fn in (
+            ("Show Grid", "grid", self.show_grid, self._toggle_grid),
+            ("Show Guides", "guides", self.show_guides, self._toggle_guides),
+            ("Show Rulers", "ruler", self.show_rulers, self._toggle_rulers),
+            ("Snap to Objects", "magnet", self.snap_to_objects, self._toggle_snap),
+        ):
+            act = menu.addAction(icons.icon(ic), label)
             act.setCheckable(True)
-            act.setChecked(cur_env == key)
-            act.triggered.connect(lambda _=False, k=key: self._set_canvas_env(k))
+            act.setChecked(checked)
+            act.toggled.connect(fn)
         menu.addSeparator()
-        for label, key in (("Checkerboard Backdrop", "checker"), ("Dark Matte", "dark"), ("Neutral Gray", "gray"), ("Pure White", "white")):
-            act = menu.addAction(label)
+        m_bg = menu.addMenu(icons.icon("checker"), "Artboard Backdrop")
+        for label, key in (("Checkerboard", "checker"), ("Dark Matte", "dark"), ("Neutral Gray", "gray"), ("Pure White", "white")):
+            act = m_bg.addAction(label)
             act.setCheckable(True)
             act.setChecked(self.backdrop == key)
             act.triggered.connect(lambda _=False, k=key: self._set_backdrop(k))
-        menu.exec(self.hud_env.mapToGlobal(self.hud_env.rect().topLeft()))
+        m_env = menu.addMenu(icons.icon("canvas_env"), "Canvas Surround")
+        cur_env = preferences.current().canvas_environment
+        for label, key in (
+            ("Match Theme", "theme"),
+            ("Studio Matte", "studio_matte"),
+            ("Micro-Dots", "micro_dots"),
+            ("Blueprint Grid", "blueprint"),
+            ("Vignette", "vignette"),
+            ("Pure Clean", "clean"),
+        ):
+            act = m_env.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(cur_env == key)
+            act.triggered.connect(lambda _=False, k=key: self._set_canvas_env(k))
+        menu.exec(self.hud_view_btn.mapToGlobal(self.hud_view_btn.rect().topLeft()))
+
+    def _show_env_popup(self) -> None:
+        self._show_view_options_popup()
 
     def _set_canvas_env(self, key: str) -> None:
         preferences.current().canvas_environment = key
@@ -683,12 +692,12 @@ class StudioCanvas(QWidget):
         if not self.doc:
             return
         r = self.ruler_offset
-        pad_x = 96.0
-        pad_y = 120.0  # clear floating HUD & artboard header gracefully
+        pad_x = 64.0
+        pad_y = 76.0
         avail_w = max(80.0, self.width() - r - pad_x)
         avail_h = max(80.0, self.height() - r - pad_y)
         z = max(0.05, min(avail_w / max(1, self.doc.width), avail_h / max(1, self.doc.height), 4.0))
-        pan = QPointF((self.width() - r - self.doc.width * z) / 2.0, (self.height() - r - self.doc.height * z) / 2.0 - 8.0)
+        pan = QPointF((self.width() - r - self.doc.width * z) / 2.0, (self.height() - r - self.doc.height * z) / 2.0)
         if animate and preferences.current().smooth_canvas_zoom and animations.motion_enabled():
             self._target_zoom = z
             self._target_pan = pan
@@ -783,21 +792,41 @@ class StudioCanvas(QWidget):
         menu.addSeparator()
         if self.selected_shapes():
             menu.addAction(icons.icon("align_hcenter"), "Center on Canvas", lambda: self.quickActionRequested.emit("align_center"))
+            menu.addAction(icons.icon("flip_h"), "Flip Horizontal", lambda: self.quickActionRequested.emit("flip_h"))
+            menu.addAction(icons.icon("rotate_cw"), "Rotate 90° CW", lambda: self.quickActionRequested.emit("rotate_cw"))
             menu.addAction(icons.icon("duplicate"), "Duplicate Selected", lambda: self.quickActionRequested.emit("duplicate"))
+            if len(self.selected_shapes()) >= 2:
+                menu.addAction(icons.icon("group"), "Group Selected", lambda: self.quickActionRequested.emit("group"))
             menu.addAction(icons.icon("trash"), "Delete Selected", lambda: self.quickActionRequested.emit("delete"))
             menu.addSeparator()
-        a_grid = menu.addAction(icons.icon("grid"), "Show Grid")
+        elif self.doc.selection is not None:
+            menu.addAction(icons.icon("scissors"), "Keep Selection Cutout", lambda: self.quickActionRequested.emit("sel_keep"))
+            menu.addAction(icons.icon("selection_invert"), "Invert Selection", lambda: self.quickActionRequested.emit("sel_invert"))
+            menu.addAction(icons.icon("deselect"), "Deselect (Ctrl+D)", lambda: self.quickActionRequested.emit("sel_clear"))
+            menu.addSeparator()
+        elif isinstance(self.doc.active_layer, RasterLayer):
+            menu.addAction(icons.icon("ws_cutout"), "Remove Background...", lambda: self.quickActionRequested.emit("open_cutout"))
+            menu.addAction(icons.icon("adjust"), "Adjust Tone & Color...", lambda: self.quickActionRequested.emit("open_adjust"))
+            menu.addAction(icons.icon("ws_trace"), "Trace to Vector...", lambda: self.quickActionRequested.emit("open_trace"))
+            menu.addAction(icons.icon("ws_enhance"), "Upscale & Enhance...", lambda: self.quickActionRequested.emit("open_enhance"))
+            menu.addSeparator()
+        m_view = menu.addMenu(icons.icon("grid"), "View Options")
+        a_grid = m_view.addAction(icons.icon("grid"), "Show Grid")
         a_grid.setCheckable(True)
         a_grid.setChecked(self.show_grid)
         a_grid.toggled.connect(self._toggle_grid)
-        a_guides = menu.addAction(icons.icon("guides"), "Show Guides")
+        a_guides = m_view.addAction(icons.icon("guides"), "Show Guides")
         a_guides.setCheckable(True)
         a_guides.setChecked(self.show_guides)
         a_guides.toggled.connect(self._toggle_guides)
-        a_rulers = menu.addAction(icons.icon("ruler"), "Show Rulers")
+        a_rulers = m_view.addAction(icons.icon("ruler"), "Show Rulers")
         a_rulers.setCheckable(True)
         a_rulers.setChecked(self.show_rulers)
         a_rulers.toggled.connect(self._toggle_rulers)
+        a_snap = m_view.addAction(icons.icon("magnet"), "Snap to Objects")
+        a_snap.setCheckable(True)
+        a_snap.setChecked(self.snap_to_objects)
+        a_snap.toggled.connect(self._toggle_snap)
         menu.addSeparator()
         menu.addAction(icons.icon("export"), "Export Artwork...", self.exportRequested.emit)
         menu.exec(event.globalPos())

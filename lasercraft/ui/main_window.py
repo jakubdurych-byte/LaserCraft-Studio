@@ -88,6 +88,7 @@ from lasercraft.ui.tools.vector_tools import (
     RectTool,
     StarTool,
     TextTool,
+    TraceTool,
     VectorSelectTool,
 )
 from lasercraft.ui.widgets.common import button, tool_button, vdivider
@@ -160,43 +161,41 @@ class LaserCraftWindow(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # ==================== 1. Unified Compact Top Application Bar (42px) ====================
+        # ==================== 1. Minimal Essential Top Application Bar (38px) ====================
         top_bar = QWidget()
         top_bar.setObjectName("StudioTopBar")
-        top_bar.setFixedHeight(42)
+        top_bar.setFixedHeight(38)
         tlay = QHBoxLayout(top_bar)
-        tlay.setContentsMargins(10, 0, 10, 0)
-        tlay.setSpacing(6)
+        tlay.setContentsMargins(8, 0, 8, 0)
+        tlay.setSpacing(5)
 
-        # Brand emblem + wordmark (click returns to Studio Home)
+        # Compact App/Home emblem button
         brand_btn = QToolButton()
         brand_btn.setObjectName("Flat")
-        brand_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        brand_btn.setText("LaserCraft")
-        brand_btn.setIconSize(QSize(19, 19))
+        brand_btn.setIconSize(QSize(18, 18))
+        brand_btn.setFixedSize(28, 28)
         brand_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        brand_btn.setToolTip("LaserCraft Studio — Go to Home Hub")
-        brand_btn.setStyleSheet("font-weight: 700; font-size: 13px; padding: 3px 6px;")
+        brand_btn.setToolTip("LaserCraft Home Hub (Ctrl+Shift+H)")
         brand_btn.clicked.connect(lambda: self.switch_workspace("home"))
         self.btn_brand = brand_btn
         tlay.addWidget(brand_btn)
 
-        tlay.addWidget(vdivider(18))
+        self._top_div_1 = vdivider(16)
+        tlay.addWidget(self._top_div_1)
 
-        # File & Undo/Redo Quick Cluster
-        self.btn_new_top = tool_button("new", "New Document (Ctrl+N)", self.new_document_dialog, size=15)
-        self.btn_open_top = tool_button("open", "Open File (Ctrl+O)", self.open_file_dialog, size=15)
+        # Undo / Redo cluster
         self.btn_undo = tool_button("undo", "Undo (Ctrl+Z)", lambda: self.active_controller.undo() if self.active_controller else None, size=15)
         self.btn_redo = tool_button("redo", "Redo (Ctrl+Y)", lambda: self.active_controller.redo() if self.active_controller else None, size=15)
         self.btn_undo.setEnabled(False)
         self.btn_redo.setEnabled(False)
-        for b in (self.btn_new_top, self.btn_open_top, self.btn_undo, self.btn_redo):
-            b.setFixedSize(28, 28)
+        for b in (self.btn_undo, self.btn_redo):
+            b.setFixedSize(26, 26)
             tlay.addWidget(b)
 
-        tlay.addWidget(vdivider(18))
+        self._top_div_2 = vdivider(16)
+        tlay.addWidget(self._top_div_2)
 
-        # Center: Integrated Document Tabs + Inline New Tab
+        # Integrated Document Tabs (File Name + Save Status) + New Tab
         self.doc_tabs = QTabBar()
         self.doc_tabs.setObjectName("DocTabs")
         self.doc_tabs.setTabsClosable(True)
@@ -211,89 +210,76 @@ class LaserCraftWindow(QMainWindow):
         tlay.addWidget(self.doc_tabs)
 
         self.btn_new_tab = tool_button("plus", "New Document (Ctrl+N)", self.new_document_dialog, size=14)
-        self.btn_new_tab.setFixedSize(26, 26)
+        self.btn_new_tab.setFixedSize(24, 24)
         tlay.addWidget(self.btn_new_tab)
+
+        self.lbl_save_status = QLabel("")
+        self.lbl_save_status.setObjectName("SaveStatus")
+        self.lbl_save_status.setVisible(False)
+        tlay.addWidget(self.lbl_save_status)
 
         tlay.addStretch(1)
 
-        # Right: Command Search | Workspace Personality | Theme Swatch | Inspector Toggle | Settings | Export CTA
-        self.btn_cmd_search = QPushButton("Search...   Ctrl+K")
-        self.btn_cmd_search.setObjectName("CommandSearchBtn")
-        self.btn_cmd_search.setIcon(icons.icon("search"))
-        self.btn_cmd_search.setIconSize(QSize(13, 13))
-        self.btn_cmd_search.setFixedHeight(28)
-        self.btn_cmd_search.setMinimumWidth(148)
-        self.btn_cmd_search.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_cmd_search.setToolTip("Open Command Palette (Ctrl+K)")
-        self.btn_cmd_search.clicked.connect(self.open_command_palette)
-        tlay.addWidget(self.btn_cmd_search)
+        # Right: Essential File Actions | Workspace Preset | Command Search | Inspector | Preferences
+        self.btn_open_top = tool_button("open", "Open File (Ctrl+O)", self.open_file_dialog, size=15)
+        self.btn_save_top = tool_button("save", "Save Project (Ctrl+S)", self.save_current_project, size=15)
+        self.btn_save_top.setEnabled(False)
+        for b in (self.btn_open_top, self.btn_save_top):
+            b.setFixedSize(26, 26)
+            tlay.addWidget(b)
 
-        self.btn_layout = QPushButton("Creative")
+        self.btn_export = button("Export", "export", self.export_dialog, primary=True, tooltip="Export Artwork (Ctrl+E)")
+        self.btn_export.setFixedHeight(26)
+        tlay.addWidget(self.btn_export)
+
+        self._top_div_3 = vdivider(16)
+        tlay.addWidget(self._top_div_3)
+
+        self.btn_layout = QPushButton("Standard")
         self.btn_layout.setObjectName("ThemePill")
         self.btn_layout.setIcon(icons.icon("layout"))
-        self.btn_layout.setIconSize(QSize(14, 14))
-        self.btn_layout.setFixedHeight(28)
+        self.btn_layout.setIconSize(QSize(13, 13))
+        self.btn_layout.setFixedHeight(26)
         self.btn_layout.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_layout.setToolTip("Switch Workspace Personality or Save Custom Layout")
+        self.btn_layout.setToolTip("Switch Workspace Layout or Save Custom Layout")
         self.btn_layout.clicked.connect(self._show_layout_menu)
         tlay.addWidget(self.btn_layout)
 
-        self.btn_theme_pill = QPushButton("Midnight Studio")
-        self.btn_theme_pill.setObjectName("ThemePill")
-        self.btn_theme_pill.setFixedHeight(28)
-        self.btn_theme_pill.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_theme_pill.setToolTip("Quick-Switch Theme or Open Theme Studio (Ctrl+Shift+T)")
-        self.btn_theme_pill.clicked.connect(self._show_theme_quick_menu)
-        tlay.addWidget(self.btn_theme_pill)
+        self.btn_cmd_search = tool_button("search", "Command Search (Ctrl+K)", self.open_command_palette, size=15)
+        self.btn_cmd_search.setFixedSize(26, 26)
+        tlay.addWidget(self.btn_cmd_search)
 
-        self.btn_toggle_inspector = tool_button("panel_right", "Toggle Right Inspector Panel", self._toggle_inspector_visible, checkable=True, size=15)
-        self.btn_toggle_inspector.setFixedSize(28, 28)
+        self.btn_toggle_inspector = tool_button("panel_right", "Toggle Side Panel (Ctrl+\\)", self._toggle_inspector_visible, checkable=True, size=15)
+        self.btn_toggle_inspector.setFixedSize(26, 26)
         self.btn_toggle_inspector.setChecked(self._inspector_visible_pref)
         tlay.addWidget(self.btn_toggle_inspector)
 
         self.btn_prefs_top = tool_button("settings", "Preferences (Ctrl+,)", self.preferences_dialog, size=15)
-        self.btn_prefs_top.setFixedSize(28, 28)
+        self.btn_prefs_top.setFixedSize(26, 26)
         tlay.addWidget(self.btn_prefs_top)
 
-        self.btn_export = button("Export", "export", self.export_dialog, primary=True, tooltip="Export Artwork (Ctrl+E)")
-        self.btn_export.setFixedHeight(28)
-        tlay.addWidget(self.btn_export)
+        self._editor_top_widgets = (
+            self._top_div_1,
+            self.btn_undo,
+            self.btn_redo,
+            self._top_div_2,
+            self.btn_save_top,
+            self.btn_export,
+            self._top_div_3,
+            self.btn_layout,
+            self.btn_toggle_inspector,
+        )
 
         root.addWidget(top_bar)
 
-        # ==================== 2. Main Body: Left Workflow Rail + Workspace Stack ====================
+        # ==================== 2. Clean Workspace Stack (Zero Double Left Rails!) ====================
         body = QWidget()
         blay = QHBoxLayout(body)
         blay.setContentsMargins(0, 0, 0, 0)
         blay.setSpacing(0)
 
-        # Left Primary Creative Workflow Rail
-        self.workflow_rail = animations.VerticalWorkflowRail(
-            items=[
-                ("home", "Home", "home", "Studio Home Hub — Projects, Presets & Quick Launch"),
-                ("---", "", "", ""),
-                ("design", "Edit", "edit", "Raster & General Creative Workspace"),
-                ("cutout", "Cutout", "ws_cutout", "AI Background Removal, Cutout & Masking"),
-                ("vector", "Vector", "vector", "Editable Vector Shapes, Bézier Paths & SVG"),
-                ("trace", "Trace", "ws_trace", "Image-to-Vector Tracing Engine"),
-                ("laser", "Laser", "ws_laser", "Laser Geometry Validator, Optimizer & Engraving"),
-                ("enhance", "AI", "ws_enhance", "Super-Resolution Upscaling & Offline AI Tools"),
-                ("---", "", "", ""),
-                ("convert", "Convert", "convert", "Quick Single-Image Format Converter"),
-                ("batch", "Batch", "ws_batch", "Multi-File Batch Processing & Automation"),
-            ],
-            footer_items=[
-                ("themes", "Themes", "palette", "Open Theme Studio (Ctrl+Shift+T)"),
-                ("prefs", "Prefs", "settings", "Studio Preferences (Ctrl+,)"),
-            ],
-        )
-        self.workflow_rail.workflowSelected.connect(self.switch_workspace)
-        self.workflow_rail.button("themes").clicked.connect(self.open_theme_studio)
-        self.workflow_rail.button("prefs").clicked.connect(self.preferences_dialog)
-        blay.addWidget(self.workflow_rail)
-
         # Main Animated View Stack:
-        # 0 = Home Hub | 1 = Studio Editor (Tools + Canvas + Inspector) | 2 = Quick Converter | 3 = Batch Pipeline
+        # 0 = Home Hub | 1 = Studio Editor (Compact Tool Rail + Canvas + Contextual Inspector) | 2 = Quick Converter | 3 = Batch Pipeline
         self.main_stack = animations.AnimatedStackedWidget()
 
         # Page 0: Studio Home Screen
@@ -368,6 +354,7 @@ class LaserCraftWindow(QMainWindow):
 
         # Build Inspector Panels
         self.properties_panel = PropertiesPanel(self.canvas)
+        self.properties_panel.actionRequested.connect(self._on_canvas_quick_action)
         self.adjustments_panel = AdjustmentsPanel()
         self.cutout_panel = CutoutPanel(self.canvas, self.tasks)
         self.enhance_panel = EnhancePanel(self.tasks)
@@ -399,10 +386,12 @@ class LaserCraftWindow(QMainWindow):
 
         # Page 2: Quick Format Converter
         self.convert_workspace = ConvertWorkspace()
+        self.convert_workspace.backRequested.connect(lambda: self.switch_workspace("design" if self.controllers else "home"))
         self.main_stack.addWidget(self.convert_workspace)
 
         # Page 3: Batch Automation Pipeline
         self.batch_workspace = BatchWorkspace(self.tasks)
+        self.batch_workspace.backRequested.connect(lambda: self.switch_workspace("design" if self.controllers else "home"))
         self.main_stack.addWidget(self.batch_workspace)
 
         blay.addWidget(self.main_stack, 1)
@@ -415,6 +404,7 @@ class LaserCraftWindow(QMainWindow):
             MagicWandTool, ObjectSelectTool, BrushSelectTool,
             BrushTool, EraserTool, CropTool, EyedropperTool,
             PenTool, FreehandTool, LineTool, RectTool, EllipseTool, PolygonTool, StarTool, TextTool,
+            TraceTool,
         ]
         self._tool_act_group = QActionGroup(self)
         self._tool_act_group.setExclusive(True)
@@ -509,6 +499,17 @@ class LaserCraftWindow(QMainWindow):
         self._act(m_sel, "Invert Selection", "Ctrl+Shift+V", "selection_invert", lambda: self.cutout_panel._mod_sel("invert"))
         self._act(m_sel, "Select Subject (AI)", None, "subject", self.cutout_panel._select_subject)
 
+        # Tools (all specialized creative & automation workflows cleanly accessible)
+        m_tools = mb.addMenu("&Tools")
+        self._act(m_tools, "Background Removal", None, "ws_cutout", lambda: self.switch_workspace("cutout"))
+        self._act(m_tools, "Adjust Tone & Color", None, "adjust", lambda: self._focus_inspector_panel("adjustments"))
+        self._act(m_tools, "Image-to-Vector Trace", None, "ws_trace", lambda: self.switch_workspace("trace"))
+        self._act(m_tools, "Upscale & AI Enhance", None, "ws_enhance", lambda: self.switch_workspace("enhance"))
+        self._act(m_tools, "Laser Cut & Engrave Prep", None, "ws_laser", lambda: self.switch_workspace("laser"))
+        m_tools.addSeparator()
+        self._act(m_tools, "Quick Format Converter", None, "convert", lambda: self.switch_workspace("convert"))
+        self._act(m_tools, "Batch Automation", None, "ws_batch", lambda: self.switch_workspace("batch"))
+
         # View
         m_view = mb.addMenu("&View")
         self._act(m_view, "Zoom In", "Ctrl+=", "zoom_in", lambda: self._zoom_step(1.25))
@@ -523,33 +524,33 @@ class LaserCraftWindow(QMainWindow):
             "show_guides": self._toggle_act(m_view, "Show Guides", "Ctrl+;", self.canvas.show_guides, lambda v: self._set_canvas_flag("show_guides", v)),
             "snap_to_grid": self._toggle_act(m_view, "Snap to Grid", None, self.canvas.snap_to_grid, lambda v: self._set_canvas_flag("snap_to_grid", v)),
             "snap_to_objects": self._toggle_act(m_view, "Snap to Objects", None, self.canvas.snap_to_objects, lambda v: self._set_canvas_flag("snap_to_objects", v)),
-            "show_hud": self._toggle_act(m_view, "Show Floating Canvas HUD", None, self.canvas.show_hud, self._toggle_floating_hud),
+            "show_hud": self._toggle_act(m_view, "Show Canvas Zoom Controls", None, self.canvas.show_hud, self._toggle_floating_hud),
         }
 
         # Workspace & Themes
         m_ws = mb.addMenu("&Workspace")
-        m_presets = m_ws.addMenu(icons.icon("layout"), "Workspace Personalities")
+        m_presets = m_ws.addMenu(icons.icon("layout"), "Workspace Presets")
         for key, cfg in preferences.WORKSPACE_PRESETS.items():
             self._act(m_presets, cfg["name"], None, "layout", lambda k=key: self.apply_workspace_preset(k))
         m_presets.addSeparator()
         self._act(m_presets, "Save Custom Workspace...", None, "save", self._prompt_save_workspace)
         self._act(m_presets, "Restore Default Layout", None, "reset", self.restore_default_layout)
 
-        m_panels = m_ws.addMenu(icons.icon("panel_right"), "Inspector Panels")
-        self._act(m_panels, "Toggle Right Inspector", "Ctrl+\\", "panel_right", self._toggle_inspector_visible)
+        m_panels = m_ws.addMenu(icons.icon("panel_right"), "Side Panels")
+        self._act(m_panels, "Toggle Side Panel", "Ctrl+\\", "panel_right", self._toggle_inspector_visible)
         m_panels.addSeparator()
         for pid, (label, ic_name) in StudioInspector.PANEL_META.items():
             self._act(m_panels, label, None, ic_name, lambda p=pid: self._focus_inspector_panel(p))
         m_panels.addSeparator()
-        self._act(m_panels, "Layers Drawer", None, "layers", lambda: (self._set_inspector_visible(True), self.inspector.set_active_bottom("layers")))
-        self._act(m_panels, "History Drawer", None, "history", lambda: (self._set_inspector_visible(True), self.inspector.set_active_bottom("history")))
+        self._act(m_panels, "Layers", None, "layers", lambda: (self._set_inspector_visible(True), self.inspector.set_active_bottom("layers")))
+        self._act(m_panels, "History", None, "history", lambda: (self._set_inspector_visible(True), self.inspector.set_active_bottom("history")))
 
         m_ws.addSeparator()
         self._act(m_ws, "Theme Studio...", None, "palette", self.open_theme_studio)
         self._act(m_ws, "Customize Toolbar...", None, "toolbar", self.open_toolbar_editor)
         m_ws.addSeparator()
 
-        self.menu_themes = m_ws.addMenu(icons.icon("theme"), "Quick Switch Theme")
+        self.menu_themes = m_ws.addMenu(icons.icon("theme"), "Switch Theme")
         self._populate_theme_menu(self.menu_themes)
 
         # Help
@@ -602,13 +603,13 @@ class LaserCraftWindow(QMainWindow):
 
     def _build_status_bar(self) -> None:
         sb = QStatusBar()
-        sb.setFixedHeight(25)
+        sb.setFixedHeight(22)
         self.setStatusBar(sb)
-        self.status_msg = QLabel("Ready — Press Ctrl+K for Command Palette, or drop a file to start.")
+        self.status_msg = QLabel("Ready")
         sb.addWidget(self.status_msg, 1)
 
         self.task_progress = QProgressBar()
-        self.task_progress.setFixedWidth(130)
+        self.task_progress.setFixedWidth(120)
         self.task_progress.setVisible(False)
         sb.addPermanentWidget(self.task_progress)
 
@@ -616,56 +617,35 @@ class LaserCraftWindow(QMainWindow):
         self.btn_cancel_task.setVisible(False)
         sb.addPermanentWidget(self.btn_cancel_task)
 
-        self.lbl_dims = QLabel("—")
+        self.lbl_dims = QLabel("")
         self.lbl_dims.setObjectName("StatusPill")
         sb.addPermanentWidget(self.lbl_dims)
 
-        self.btn_zoom = QToolButton()
-        self.btn_zoom.setText("100%")
-        self.btn_zoom.setObjectName("Flat")
-        self.btn_zoom.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_zoom.setToolTip("Click to choose zoom level")
-        self.btn_zoom.clicked.connect(self._show_zoom_menu)
-        sb.addPermanentWidget(self.btn_zoom)
-        self.lbl_zoom = self.btn_zoom
-
         self.lbl_swatch = QLabel()
-        self.lbl_swatch.setFixedSize(12, 12)
-        self.lbl_swatch.setStyleSheet("border-radius: 3px; border: 1px solid #444;")
+        self.lbl_swatch.setFixedSize(11, 11)
+        self.lbl_swatch.setVisible(False)
         sb.addPermanentWidget(self.lbl_swatch)
 
-        self.lbl_cursor = QLabel("X: —  Y: —")
+        self.lbl_cursor = QLabel("")
         self.lbl_cursor.setObjectName("StatusMono")
         sb.addPermanentWidget(self.lbl_cursor)
-
-    def _show_zoom_menu(self) -> None:
-        menu = QMenu(self)
-        menu.addAction(icons.icon("fit"), "Fit to Screen (Ctrl+0)", lambda: self.canvas.fit_to_screen(animate=True))
-        menu.addSeparator()
-        for pct in (25, 50, 100, 150, 200, 400, 800):
-            menu.addAction(f"{pct}%", lambda p=pct: self.canvas.set_zoom(p / 100.0, animate=True))
-        menu.exec(self.btn_zoom.mapToGlobal(self.btn_zoom.rect().topLeft()))
-
-    def _show_theme_quick_menu(self) -> None:
-        menu = QMenu(self)
-        self._populate_theme_menu(menu)
-        menu.exec(self.btn_theme_pill.mapToGlobal(self.btn_theme_pill.rect().bottomLeft()))
 
     def _show_layout_menu(self) -> None:
         menu = QMenu(self)
         cur_preset, _ = preferences.resolve_workspace_preset(self.prefs_mgr.prefs.workspace_preset)
         for key, cfg in preferences.WORKSPACE_PRESETS.items():
-            a = menu.addAction(icons.icon("layout"), f"{cfg['name']}  —  {cfg['description'][:36]}…")
+            a = menu.addAction(icons.icon("layout"), cfg["name"])
             a.setCheckable(True)
             a.setChecked(cur_preset == key)
+            a.setToolTip(cfg["description"])
             a.triggered.connect(lambda _=False, k=key: self.apply_workspace_preset(k))
         if self.prefs_mgr.prefs.custom_workspaces:
             menu.addSeparator()
             for name in sorted(self.prefs_mgr.prefs.custom_workspaces.keys()):
-                a = menu.addAction(icons.icon("dock"), f"Custom: {name}")
+                a = menu.addAction(icons.icon("dock"), name)
                 a.triggered.connect(lambda _=False, n=name: self.apply_workspace_preset(f"custom:{n}"))
         menu.addSeparator()
-        menu.addAction(icons.icon("save"), "Save Current Layout as Custom...", self._prompt_save_workspace)
+        menu.addAction(icons.icon("save"), "Save Current Layout...", self._prompt_save_workspace)
         menu.addAction(icons.icon("reset"), "Restore Default Layout", self.restore_default_layout)
         menu.exec(self.btn_layout.mapToGlobal(self.btn_layout.rect().bottomLeft()))
 
@@ -764,46 +744,66 @@ class LaserCraftWindow(QMainWindow):
         else:
             self.switch_workspace(wid)
 
+    def _sync_top_bar_context(self) -> None:
+        in_editor = self._workspace_id not in ("home", "convert", "batch")
+        for w in self._editor_top_widgets:
+            w.setVisible(in_editor)
+        self.btn_new_tab.setVisible(in_editor or bool(self.controllers))
+        self._sync_save_status()
+
     def switch_workspace(self, wid: str) -> None:
         if wid == "edit":
             wid = "design"
+        was_non_editor = self._workspace_id in ("home", "convert", "batch")
         self._workspace_id = wid
-        self.workflow_rail.set_active(wid, animate=True)
 
         if wid == "home":
             self.home_screen.refresh()
             self.main_stack.setCurrentIndex(0)
+            self._sync_top_bar_context()
             return
         if wid == "convert":
             self.convert_workspace.set_controller(self.active_controller)
             self.main_stack.setCurrentIndex(2)
+            self._sync_top_bar_context()
             return
         if wid == "batch":
             self.main_stack.setCurrentIndex(3)
+            self._sync_top_bar_context()
             return
 
         # Canvas Editor Workflows (design | cutout | vector | trace | laser | enhance)
         self.main_stack.setCurrentIndex(1)
+        self._sync_top_bar_context()
 
+        cur_preset, cfg = preferences.resolve_workspace_preset(self.prefs_mgr.prefs.workspace_preset)
+        default_panels = list(cfg.get("panels", ["properties", "adjustments"]))
         wf_panels: dict[str, tuple[list[str], str]] = {
-            "design": (["properties", "adjustments", "trace"], "properties"),
-            "cutout": (["cutout", "adjustments", "properties"], "cutout"),
-            "vector": (["properties", "trace", "laser"], "properties"),
-            "trace": (["trace", "laser", "properties"], "trace"),
+            "design": (default_panels, "properties"),
+            "cutout": (["properties", "cutout"], "cutout"),
+            "vector": (["properties", "trace"], "properties"),
+            "trace": (["properties", "trace"], "trace"),
             "laser": (["laser", "trace", "properties"], "laser"),
-            "enhance": (["enhance", "adjustments", "cutout"], "enhance"),
+            "enhance": (["properties", "enhance"], "enhance"),
         }
-        visible_tabs, focus_tab = wf_panels.get(wid, (["properties", "adjustments", "trace"], "properties"))
+        visible_tabs, focus_tab = wf_panels.get(wid, (default_panels, "properties"))
         self.inspector.set_visible_panels(visible_tabs)
         self.inspector.set_active_panel(focus_tab, animate=True)
 
-        cur_preset, cfg = preferences.resolve_workspace_preset(self.prefs_mgr.prefs.workspace_preset)
-        if cur_preset != "minimal" and self._inspector_visible_pref:
-            self.inspector.setVisible(True)
-            self.btn_toggle_inspector.setChecked(True)
+        # Focused tool workflows (cutout/trace/laser/enhance) ensure the inspector is open so the user sees controls immediately
+        if wid in ("cutout", "trace", "laser", "enhance"):
+            self._set_inspector_visible(True)
+        elif cur_preset != "minimal" and self._inspector_visible_pref:
+            self._set_inspector_visible(True)
+        else:
+            self._sync_floating_chrome()
 
         if wid == "vector" and self.canvas._tool and self.canvas._tool.group != "vector":
             self.select_tool("vec_select")
+
+        if was_non_editor:
+            self.canvas._reposition_overlays()
+            QTimer.singleShot(0, self.canvas._reposition_overlays)
 
     def _focus_inspector_panel(self, pid: str) -> None:
         if self._workspace_id in ("home", "convert", "batch"):
@@ -811,18 +811,41 @@ class LaserCraftWindow(QMainWindow):
         self._set_inspector_visible(True)
         self.inspector.set_active_panel(pid)
 
+    def _sync_floating_chrome(self) -> None:
+        """Keep floating canvas selection bar & tool options strip strictly non-redundant."""
+        insp_open = self.inspector.isVisible()
+        self.canvas.show_floating_selection_bar = not insp_open
+        self.canvas._rebuild_context_bar()
+        self._sync_options_bar_visibility()
+
+    def _sync_options_bar_visibility(self) -> None:
+        tool = self.canvas._tool
+        if not tool:
+            self.options_bar.setVisible(False)
+            return
+        has_widget = self.options_host_layout.count() > 0
+        if not has_widget:
+            self.options_bar.setVisible(False)
+            return
+        cur_preset, cfg = preferences.resolve_workspace_preset(self.prefs_mgr.prefs.workspace_preset)
+        # Show the horizontal options strip ONLY when the side inspector is hidden (Minimal mode),
+        # or in Advanced workspace, or for an active inline Crop confirm strip.
+        needs_bar = (not self.inspector.isVisible()) or bool(cfg.get("show_options", False)) or tool.id == "crop"
+        self.options_bar.setVisible(needs_bar)
+
     def _set_inspector_visible(self, visible: bool) -> None:
         self._inspector_visible_pref = visible
         self.inspector.setVisible(visible)
         self.btn_toggle_inspector.setChecked(visible)
         self.prefs_mgr.prefs.inspector_visible = visible
         self.prefs_mgr.save(emit=False)
+        self._sync_floating_chrome()
 
     def _toggle_inspector_visible(self) -> None:
         self._set_inspector_visible(not self.inspector.isVisible())
 
     def apply_workspace_preset(self, preset_key: str) -> None:
-        """Apply a workspace personality (Creative, Minimal, Photo, Vector, Laser, Compact, or Custom)."""
+        """Apply a workspace preset (Minimal, Standard, Advanced, Vector, Laser, or Custom)."""
         if preset_key.startswith("custom:"):
             cname = preset_key[7:]
             entry = self.prefs_mgr.prefs.custom_workspaces.get(cname)
@@ -837,8 +860,19 @@ class LaserCraftWindow(QMainWindow):
                         self.editor_splitter.setSizes([max(400, self.width() - iw), iw])
                     if "layers_collapsed" in entry:
                         self.inspector.set_layers_collapsed(bool(entry["layers_collapsed"]))
+                    if "show_rulers" in entry:
+                        self.canvas.show_rulers = bool(entry["show_rulers"])
+                    if "show_hud" in entry:
+                        self.canvas.show_hud = bool(entry["show_hud"])
+                    if "show_status" in entry:
+                        self.statusBar().setVisible(bool(entry["show_status"]))
+                    if "panels" in entry and isinstance(entry["panels"], list):
+                        self.inspector.set_visible_panels(entry["panels"])
+                    self.canvas._sync_overlays()
+                    self._sync_view_menu_actions()
+                    self._sync_floating_chrome()
                     self.btn_layout.setText(cname[:14])
-                    self.toasts.show_toast("Workspace Applied", f"Loaded custom workspace '{cname}'.", "info")
+                    self.toasts.show_toast("Workspace Applied", f"Loaded '{cname}'.", "info")
                 except Exception:
                     pass
             return
@@ -859,17 +893,20 @@ class LaserCraftWindow(QMainWindow):
             self.inspector.set_active_panel(cfg["focus_top"], animate=True)
         if cfg.get("focus_bottom") and cfg.get("show_layers_drawer", True):
             self.inspector.set_active_bottom(cfg["focus_bottom"], animate=True)
-        iw = int(cfg.get("inspector_width", 324))
+        iw = int(cfg.get("inspector_width", 296))
         self.editor_splitter.setSizes([max(400, self.width() - iw), iw])
-        self.workflow_rail.set_compact(bool(cfg.get("compact_rail", False)) or self._compact_mode)
         self.canvas.show_hud = bool(cfg.get("show_hud", True))
+        if "show_rulers" in cfg:
+            self.canvas.show_rulers = bool(cfg["show_rulers"])
         self.canvas._sync_overlays()
         self._sync_view_menu_actions()
         self.statusBar().setVisible(bool(cfg.get("show_status", True)))
-        if not cfg.get("show_options", True):
-            self.options_bar.setVisible(False)
+        self._sync_floating_chrome()
 
-        self.toasts.show_toast("Workspace Personality", f"Switched to {cfg['name']}.", "info")
+        if resolved_key == "vector" and self.canvas._tool and self.canvas._tool.group != "vector":
+            self.select_tool("vec_select")
+
+        self.toasts.show_toast("Workspace", f"Switched to {cfg['name']}.", "info")
 
     def _prompt_save_workspace(self) -> None:
         name, ok = QInputDialog.getText(self, "Save Custom Workspace", "Workspace Layout Name:")
@@ -880,7 +917,7 @@ class LaserCraftWindow(QMainWindow):
         geom_b64 = base64.b64encode(bytes(self.saveGeometry())).decode("ascii")
         state_b64 = base64.b64encode(bytes(self.saveState())).decode("ascii")
         sizes = self.editor_splitter.sizes()
-        iw = sizes[1] if len(sizes) == 2 and sizes[1] > 100 else 324
+        iw = sizes[1] if len(sizes) == 2 and sizes[1] > 100 else 296
         self.prefs_mgr.save_custom_workspace(
             name,
             geom_b64,
@@ -889,13 +926,17 @@ class LaserCraftWindow(QMainWindow):
                 "inspector_visible": self.inspector.isVisible(),
                 "inspector_width": iw,
                 "layers_collapsed": self.inspector._layers_collapsed,
+                "show_rulers": self.canvas.show_rulers,
+                "show_hud": self.canvas.show_hud,
+                "show_status": self.statusBar().isVisible(),
+                "panels": list(self.inspector._visible_panels),
             },
         )
         self.toasts.show_toast("Workspace Saved", f"Saved custom layout '{name}'.", "success")
 
     def restore_default_layout(self) -> None:
-        self.apply_workspace_preset("creative")
-        self.toasts.show_toast("Layout Restored", "Default Creative Studio layout restored.", "info")
+        self.apply_workspace_preset("standard")
+        self.toasts.show_toast("Layout Restored", "Default Standard layout restored.", "info")
 
     def select_tool(self, tool_id: str) -> None:
         tool = self._tools.get(tool_id)
@@ -914,13 +955,18 @@ class LaserCraftWindow(QMainWindow):
                 w.setParent(None)
                 w.deleteLater()
         opt_w = tool.build_options_widget()
-        cur_preset, cfg = preferences.resolve_workspace_preset(self.prefs_mgr.prefs.workspace_preset)
-        if opt_w is not None and cfg.get("show_options", True):
+        if opt_w is not None:
             self.options_host_layout.addWidget(opt_w)
-            self.options_bar.setVisible(True)
-        else:
-            # Zero empty wasted chrome when tool needs no contextual options!
-            self.options_bar.setVisible(False)
+
+        # Contextual adaptation: update Properties panel for active tool, or open Trace for TraceTool
+        if hasattr(self.properties_panel, "set_active_tool"):
+            self.properties_panel.set_active_tool(tool)
+        if tool_id == "trace_tool":
+            self._focus_inspector_panel("trace")
+        elif self.inspector.isVisible() and self.inspector._active_top == "trace" and tool_id != "trace_tool":
+            self.inspector.set_active_panel("properties", animate=True)
+
+        self._sync_options_bar_visibility()
 
     # ------------------------------------------------------------------
     # Themes & Preferences Application
@@ -966,7 +1012,6 @@ class LaserCraftWindow(QMainWindow):
             self._update_brand_and_pill(spec)
             self.canvas.refresh_theme()
             self.home_screen.refresh()
-            self.workflow_rail.update()
             self.tool_rail.update()
             if hasattr(self, "menu_themes"):
                 self._populate_theme_menu(self.menu_themes)
@@ -978,16 +1023,6 @@ class LaserCraftWindow(QMainWindow):
 
     def _update_brand_and_pill(self, spec: theme.ThemeSpec) -> None:
         self.btn_brand.setIcon(icons.icon("brand_laser", "accent"))
-        pm = QPixmap(14, 14)
-        pm.fill(Qt.GlobalColor.transparent)
-        pt = QPainter(pm)
-        pt.setRenderHint(QPainter.RenderHint.Antialiasing)
-        pt.setBrush(QColor(spec.accent))
-        pt.setPen(QColor(spec.accent_secondary))
-        pt.drawEllipse(2, 2, 10, 10)
-        pt.end()
-        self.btn_theme_pill.setIcon(QIcon(pm))
-        self.btn_theme_pill.setText("" if self._compact_mode else spec.name)
 
     def apply_theme(self, key: str, font_px: int = 12, *, animate: bool = False) -> None:
         self._theme_key = key
@@ -1129,9 +1164,12 @@ class LaserCraftWindow(QMainWindow):
                 tool.fill_color = hex_norm
             elif hasattr(tool, "stroke_color") and getattr(tool, "stroke_color") is not None:
                 tool.stroke_color = hex_norm
+        self.lbl_swatch.setVisible(True)
         self.lbl_swatch.setStyleSheet(
             f"background: {hex_norm}; border-radius: 3px; border: 1px solid {theme.current().border_strong};"
         )
+        if hasattr(self, "properties_panel"):
+            self.properties_panel.refresh()
 
     def _set_canvas_flag(self, attr: str, val: bool) -> None:
         setattr(self.canvas, attr, val)
@@ -1184,9 +1222,10 @@ class LaserCraftWindow(QMainWindow):
         ctrl.titleChanged.connect(lambda _t, c=ctrl: self._refresh_tab_title(c))
         ctrl.historyChanged.connect(self._sync_undo_redo)
         ctrl.changed.connect(lambda c=ctrl: self._on_doc_changed(c))
-        self._set_active_index(idx)
         if self._workspace_id == "home":
             self.switch_workspace("design")
+        self._set_active_index(idx)
+        QTimer.singleShot(0, lambda: (self.canvas.fit_to_screen(animate=False), self.canvas._reposition_overlays()))
         return ctrl
 
     def _on_doc_changed(self, ctrl: DocumentController) -> None:
@@ -1197,6 +1236,26 @@ class LaserCraftWindow(QMainWindow):
         if ctrl in self.controllers:
             idx = self.controllers.index(ctrl)
             self.doc_tabs.setTabText(idx, f"{ctrl.title}{' •' if ctrl.dirty else ''}")
+        if ctrl is self.active_controller:
+            self._sync_save_status()
+
+    def _sync_save_status(self) -> None:
+        ctrl = self.active_controller
+        in_editor = self._workspace_id not in ("home", "convert", "batch")
+        if ctrl is None or not in_editor:
+            self.lbl_save_status.setVisible(False)
+            self.btn_save_top.setEnabled(ctrl is not None)
+            return
+        self.btn_save_top.setEnabled(True)
+        self.lbl_save_status.setVisible(True)
+        if ctrl.dirty:
+            self.lbl_save_status.setText("Unsaved")
+            self.lbl_save_status.setObjectName("SaveStatusDirty")
+        else:
+            self.lbl_save_status.setText("Saved")
+            self.lbl_save_status.setObjectName("SaveStatus")
+        self.lbl_save_status.style().unpolish(self.lbl_save_status)
+        self.lbl_save_status.style().polish(self.lbl_save_status)
 
     def _on_doc_tab_changed(self, idx: int) -> None:
         self._set_active_index(idx)
@@ -1248,12 +1307,13 @@ class LaserCraftWindow(QMainWindow):
             panel.set_controller(ctrl)
         self.convert_workspace.set_controller(ctrl)
         self._sync_undo_redo()
-        self.lbl_cursor.setText("X: —  Y: —")
-        self.lbl_swatch.setStyleSheet(f"border-radius: 3px; border: 1px solid {theme.current().border_strong};")
+        self._sync_save_status()
+        self.lbl_cursor.setText("")
+        self.lbl_swatch.setVisible(False)
         if ctrl:
             self.lbl_dims.setText(f"{ctrl.doc.width} × {ctrl.doc.height} px")
         else:
-            self.lbl_dims.setText("—")
+            self.lbl_dims.setText("")
 
     def close_document(self, idx: int) -> bool:
         if not (0 <= idx < len(self.controllers)):
@@ -1325,8 +1385,38 @@ class LaserCraftWindow(QMainWindow):
             self.cutout_panel._mod_sel("feather")
         elif action == "sel_keep":
             self.cutout_panel._apply_sel_cutout(True)
+        elif action == "sel_delete":
+            self.cutout_panel._apply_sel_cutout(False)
+        elif action == "sel_expand":
+            self.cutout_panel._mod_sel("expand")
+        elif action == "sel_contract":
+            self.cutout_panel._mod_sel("contract")
+        elif action == "sel_subject":
+            self.cutout_panel._select_subject()
         elif action == "sel_clear":
             self._deselect()
+        elif action == "open_cutout":
+            self.switch_workspace("cutout")
+        elif action == "open_adjust":
+            self._focus_inspector_panel("adjustments")
+        elif action == "open_trace":
+            self.switch_workspace("trace")
+        elif action == "open_enhance":
+            self.switch_workspace("enhance")
+        elif action == "open_laser":
+            self.switch_workspace("laser")
+        elif action == "resize_image":
+            self.resize_image_dialog()
+        elif action == "auto_trim":
+            self.auto_trim_active()
+        elif action == "rotate_raster_cw":
+            self._transform_raster("rot_cw")
+        elif action == "flip_raster_h":
+            self._transform_raster("flip_h")
+        elif action == "select_crop":
+            self.select_tool("crop")
+        elif action == "select_rect_tool":
+            self.select_tool("vec_rect")
 
     # ------------------------------------------------------------------
     # File Operations & Sample Artwork
@@ -1616,23 +1706,14 @@ class LaserCraftWindow(QMainWindow):
     # ------------------------------------------------------------------
     def _apply_responsive_layout(self) -> None:
         w = self.width()
-        is_compact = w < 1140
+        is_compact = w < 1040
         if is_compact != self._compact_mode:
             self._compact_mode = is_compact
             if is_compact:
-                self.btn_cmd_search.setText("")
-                self.btn_cmd_search.setMinimumWidth(30)
-                self.btn_cmd_search.setFixedWidth(30)
-                self.btn_theme_pill.setText("")
-                self.workflow_rail.set_compact(True)
+                self.lbl_save_status.setVisible(False)
             else:
-                self.btn_cmd_search.setText("Search...   Ctrl+K")
-                self.btn_cmd_search.setMinimumWidth(148)
-                self.btn_cmd_search.setMaximumWidth(210)
-                self.btn_theme_pill.setText(theme.current().name)
-                _, cfg = preferences.resolve_workspace_preset(self.prefs_mgr.prefs.workspace_preset)
-                self.workflow_rail.set_compact(bool(cfg.get("compact_rail", False)))
-        if w < 980 and self.inspector.isVisible():
+                self._sync_save_status()
+        if w < 960 and self.inspector.isVisible():
             self.inspector.set_layers_collapsed(True)
 
     def resizeEvent(self, event) -> None:
@@ -1642,11 +1723,12 @@ class LaserCraftWindow(QMainWindow):
             self.toasts.reposition()
 
     def _on_zoom_changed(self, z: float) -> None:
-        self.btn_zoom.setText(f"{int(round(z * 100))}%")
+        pass
 
     def _on_cursor_moved(self, x: int, y: int, rgba: tuple) -> None:
         r, g, b, a = rgba
-        self.lbl_cursor.setText(f"X:{x:4d}  Y:{y:4d}   RGBA({r:3d},{g:3d},{b:3d},{a:3d})")
+        self.lbl_cursor.setText(f"{x}, {y}")
+        self.lbl_swatch.setVisible(True)
         self.lbl_swatch.setStyleSheet(
             f"background: rgba({r},{g},{b},{a}); border-radius: 3px; border: 1px solid {theme.current().border_strong};"
         )
@@ -1782,7 +1864,11 @@ class LaserCraftWindow(QMainWindow):
         sizes = self.editor_splitter.sizes()
         if len(sizes) == 2 and sizes[1] >= 240:
             self.prefs_mgr.prefs.inspector_width = sizes[1]
-            self.prefs_mgr.save(emit=False)
+        isizes = self.inspector.splitter.sizes()
+        if len(isizes) == 2 and not self.inspector._layers_collapsed and isizes[1] >= 120:
+            self.prefs_mgr.prefs.layers_drawer_height = isizes[1]
+        self.prefs_mgr.prefs.layers_drawer_collapsed = self.inspector._layers_collapsed
+        self.prefs_mgr.save(emit=False)
         for ctrl in self.controllers:
             clear_autosave(self._autosave_key(ctrl))
         self.tasks.shutdown()

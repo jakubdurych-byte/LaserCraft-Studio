@@ -153,24 +153,24 @@ def test_main_window_every_theme_workspaces_toolbar_and_dialogs(qtbot, isolated_
     assert "---" in items
     tb_dlg.accept()
 
-    # Test 10-section Preferences Dialog navigation & persistence
+    # Test simplified 5-section Preferences Dialog navigation & persistence
     prefs_dlg = StudioPreferencesDialog(
         on_apply=lambda: win._apply_all_preferences(animate_theme=False),
         parent=win,
     )
     qtbot.addWidget(prefs_dlg)
     prefs_dlg.show()
-    assert prefs_dlg.nav.count() == 10
+    assert prefs_dlg.nav.count() == 5
     for row in range(prefs_dlg.nav.count()):
         prefs_dlg.nav.setCurrentRow(row)
     prefs_dlg.sw_focus.setChecked(True)
     prefs_dlg.accept()
     assert preferences.current().high_contrast_focus is True
 
-    # V2 Redesign checks: new workflows, workspace personalities, Theme Mixer, Inspector filter & Command Palette
+    # Redesigned workflows, 5 workspace presets (+ legacy aliases), Theme Mixer, Inspector filter & Command Palette
     for wf in ("home", "design", "cutout", "vector", "trace", "laser", "enhance", "convert", "batch"):
         win.switch_workspace(wf)
-    for preset_key in ("creative", "minimal", "photo", "vector", "laser", "compact"):
+    for preset_key in ("minimal", "standard", "advanced", "vector", "laser", "creative", "compact"):
         win.apply_workspace_preset(preset_key)
 
     mixed = theme.mix_themes(

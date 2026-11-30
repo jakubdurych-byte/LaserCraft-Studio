@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 
 import numpy as np
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QDragEnterEvent, QDropEvent, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -58,6 +58,8 @@ from lasercraft.ui.widgets.common import (
 class ConvertWorkspace(QWidget):
     """Streamlined single-image converter with live preview, format pills & file-size estimation."""
 
+    backRequested = pyqtSignal()
+
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setAcceptDrops(True)
@@ -77,11 +79,12 @@ class ConvertWorkspace(QWidget):
         # Clean top header strip
         hdr = QWidget()
         hdr.setObjectName("InspectorHeader")
-        hdr.setFixedHeight(44)
+        hdr.setFixedHeight(40)
         hlay = QHBoxLayout(hdr)
-        hlay.setContentsMargins(16, 0, 16, 0)
-        hlay.setSpacing(10)
-        t = QLabel("Quick Image Converter")
+        hlay.setContentsMargins(12, 0, 14, 0)
+        hlay.setSpacing(8)
+        hlay.addWidget(button("← Back", None, self.backRequested.emit, tertiary=True))
+        t = QLabel("Quick Converter")
         t.setObjectName("SubHeading")
         hlay.addWidget(t)
         self.lbl_source_badge = QLabel("No image loaded")
@@ -146,10 +149,12 @@ class ConvertWorkspace(QWidget):
         self.sl_quality.valueCommitted.connect(lambda _v: self._refresh_preview())
         s_fmt.addWidget(self.sl_quality)
 
-        self.col_matte = ColorButton("#FFFFFF")
-        s_fmt.addRow("Matte BG", self.col_matte)
+        self.btn_export = button("Convert && Save As...", "export", self._do_convert, primary=True)
+        s_fmt.addWidget(self.btn_export)
 
-        s_dim = right.section("Dimensions & Color", True)
+        s_dim = right.section("Advanced Output Options", False)
+        self.col_matte = ColorButton("#FFFFFF")
+        s_dim.addRow("Matte BG", self.col_matte)
         self.chk_resize = QCheckBox("Resize on Convert")
         s_dim.addWidget(self.chk_resize)
         self.cmb_rpreset = combo([(lbl, sz) for lbl, sz in RESIZE_PRESETS], None, self._on_rpreset)
@@ -163,7 +168,7 @@ class ConvertWorkspace(QWidget):
         rw = QWidget()
         rw.setLayout(hbox(self.sp_w, QLabel("×"), self.sp_h))
         s_dim.addRow("W × H", rw)
-        self.chk_aspect = QCheckBox("Maintain Aspect Ratio")
+        self.chk_aspect = QCheckBox("Keep Aspect Ratio")
         self.chk_aspect.setChecked(True)
         s_dim.addWidget(self.chk_aspect)
         self.cmb_profile = combo([("Preserve ICC", "preserve"), ("Convert to sRGB", "srgb"), ("Strip Profile", "strip")], "preserve")
@@ -171,13 +176,9 @@ class ConvertWorkspace(QWidget):
         self.chk_meta = QCheckBox("Preserve Metadata (EXIF / ICC)")
         self.chk_meta.setChecked(True)
         s_dim.addWidget(self.chk_meta)
-
-        s_out = right.section("Output", True)
         self.ed_tpl = QLineEdit("{name}")
         self.ed_tpl.setToolTip("Tokens: {name}, {fmt}, {w}, {h}, {date}")
-        s_out.addRow("Filename", self.ed_tpl)
-        self.btn_export = button("Convert && Save As...", "export", self._do_convert, primary=True)
-        s_out.addWidget(self.btn_export)
+        s_dim.addRow("Filename", self.ed_tpl)
 
         splitter.addWidget(right)
         splitter.setSizes([720, 350])

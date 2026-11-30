@@ -1,4 +1,4 @@
-"""Laser Cutting & Engraving preparation, validation, optimization & export panel (V2)."""
+"""Laser Cutting & Engraving preparation panel with clean workflow & progressive disclosure."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from lasercraft.core.document import RasterLayer, VectorLayer
 from lasercraft.core.tasks import TaskManager
 from lasercraft.ui import theme
 from lasercraft.ui.canvas import StudioCanvas
-from lasercraft.ui.widgets.common import PanelPage, SliderRow, button, combo, hbox, hint
+from lasercraft.ui.widgets.common import PanelPage, SliderRow, button, combo, hbox
 
 
 class LaserPanel(PanelPage):
@@ -25,66 +25,68 @@ class LaserPanel(PanelPage):
         self.ctrl: DocumentController | None = None
         self._report = None
 
-        # --- Presets & Optimization ---
-        s_opt = self.section("Laser Workflow & SVG Optimization", True)
+        # --- Basic Laser Preparation ---
+        s_opt = self.section("Laser Preparation", True)
         from lasercraft.laser.optimizer import LASER_PRESETS
 
         self.cmb_preset = combo([(p.name, k) for k, p in LASER_PRESETS.items()], on_change=self._on_preset_changed)
-        s_opt.addRow("Preset", self.cmb_preset)
+        s_opt.addRow("Machine", self.cmb_preset)
 
-        self.chk_dedup = QCheckBox("Remove Duplicate / Overlapping Lines")
-        self.chk_dedup.setChecked(True)
-        self.chk_join = QCheckBox("Join Close Open Endpoints")
-        self.chk_join.setChecked(True)
-        self.chk_norm = QCheckBox("Normalize Cut Strokes (Hairline)")
-        self.chk_norm.setChecked(True)
-        self.chk_order = QCheckBox("Optimize Cut Order (Inner-First)")
-        self.chk_order.setChecked(True)
-        self.sl_simp = SliderRow("Node Simplification", 0.0, 3.0, 0.5, decimals=2, suffix=" px")
-        for w in (self.chk_dedup, self.chk_join, self.chk_norm, self.chk_order, self.sl_simp):
-            s_opt.addWidget(w)
-
-        s_opt.addWidget(button("Optimize Vector Layers", "optimize", self._run_optimize, primary=True))
+        s_opt.addWidget(button("Optimize Paths", "optimize", self._run_optimize, primary=True))
         s_opt.addLayout(hbox(
-            button("Split by Color", "layers", self._separate_colors),
-            button("Export Laser SVG", "export", self._export_laser_svg),
-            spacing=6,
+            button("Check Geometry", "warning", self._run_validate),
+            button("Export SVG", "export", self._export_laser_svg),
+            spacing=5,
         ))
 
-        self.chk_preview = QCheckBox("Preview Cut / Score / Engrave && Travel")
+        self.chk_preview = QCheckBox("Preview Cut / Score && Travel")
         self.chk_preview.toggled.connect(self._toggle_cut_preview)
         s_opt.addWidget(self.chk_preview)
 
-        # --- Geometry Validation & Diagnostics ---
-        s_val = self.section("Geometry Validation & Diagnostics", True)
-        s_val.addWidget(button("Run Laser Geometry Check", "warning", self._run_validate))
-        self.lbl_summary = QLabel("Run check to inspect duplicates, open paths & overlaps.")
+        self.lbl_summary = QLabel("Run Check Geometry to inspect overlaps and open paths.")
         self.lbl_summary.setObjectName("NumericValue")
         self.lbl_summary.setWordWrap(True)
-        s_val.addWidget(self.lbl_summary)
+        s_opt.addWidget(self.lbl_summary)
+
         self.issue_list = QListWidget()
         self.issue_list.setObjectName("BorderedList")
-        self.issue_list.setMaximumHeight(150)
+        self.issue_list.setMaximumHeight(130)
         self.issue_list.currentRowChanged.connect(self._on_issue_selected)
-        s_val.addWidget(self.issue_list)
+        self.issue_list.setVisible(False)
+        s_opt.addWidget(self.issue_list)
 
-        # --- Raster Engraving Prep ---
-        s_ras = self.section("Raster-to-Laser Engraving Prep", False)
+        # --- Progressive Disclosure: Detailed Optimization Settings ---
+        s_adv = self.section("Optimization Settings", False)
+        self.chk_dedup = QCheckBox("Remove Duplicate Lines")
+        self.chk_dedup.setChecked(True)
+        self.chk_join = QCheckBox("Join Close Endpoints")
+        self.chk_join.setChecked(True)
+        self.chk_norm = QCheckBox("Normalize Hairline Strokes")
+        self.chk_norm.setChecked(True)
+        self.chk_order = QCheckBox("Optimize Cut Order (Inner-First)")
+        self.chk_order.setChecked(True)
+        self.sl_simp = SliderRow("Simplification", 0.0, 3.0, 0.5, decimals=2, suffix=" px")
+        for w in (self.chk_dedup, self.chk_join, self.chk_norm, self.chk_order, self.sl_simp):
+            s_adv.addWidget(w)
+        s_adv.addWidget(button("Split Layers by Color", "layers", self._separate_colors))
+
+        # --- Progressive Disclosure: Raster Engraving Prep ---
+        s_ras = self.section("Raster Engraving Prep", False)
         self.cmb_dither = combo([
             ("Floyd-Steinberg Dither", "floyd_steinberg"),
-            ("Jarvis-Judice-Ninke Dither", "jarvis"),
-            ("Bayer Ordered Halftone", "bayer"),
+            ("Jarvis-Judice-Ninke", "jarvis"),
+            ("Bayer Halftone", "bayer"),
             ("High-Contrast Threshold", "threshold"),
             ("Adaptive Line Art", "adaptive"),
-            ("Sketch / Edge Line Art", "line_art"),
+            ("Sketch Edge Art", "line_art"),
         ], "floyd_steinberg")
         s_ras.addRow("Method", self.cmb_dither)
         self.sl_rthresh = SliderRow("Threshold", 1, 254, 128)
-        self.sl_rcont = SliderRow("Contrast Boost", 0.5, 2.5, 1.2, decimals=2)
+        self.sl_rcont = SliderRow("Contrast", 0.5, 2.5, 1.2, decimals=2)
         self.chk_rinv = QCheckBox("Invert Engraving")
         for w in (self.sl_rthresh, self.sl_rcont, self.chk_rinv):
             s_ras.addWidget(w)
-        s_ras.addWidget(button("Apply Raster Engraving Prep", "ws_laser", self._run_raster_prep))
+        s_ras.addWidget(button("Apply Engraving Prep", "ws_laser", self._run_raster_prep))
 
     def set_controller(self, ctrl: DocumentController | None) -> None:
         if self.ctrl is not None:
@@ -95,6 +97,7 @@ class LaserPanel(PanelPage):
         self.ctrl = ctrl
         self._report = None
         self.issue_list.clear()
+        self.issue_list.setVisible(False)
         self.canvas.set_diagnostic_segments([])
         if self.chk_preview.isChecked():
             self.chk_preview.setChecked(False)
@@ -105,6 +108,7 @@ class LaserPanel(PanelPage):
         if self._report is not None:
             self._report = None
             self.issue_list.clear()
+            self.issue_list.setVisible(False)
             self.canvas.set_diagnostic_segments([])
         if self.chk_preview.isChecked():
             self._toggle_cut_preview(True)
@@ -128,7 +132,9 @@ class LaserPanel(PanelPage):
     def _run_validate(self) -> None:
         layers = self._vector_layers(unlocked_only=False)
         if not layers:
-            self.lbl_summary.setText("No visible vector layers to validate. Trace or draw vector shapes first.")
+            self.issue_list.clear()
+            self.issue_list.setVisible(False)
+            self.lbl_summary.setText("No visible vector layers to check.")
             return
         from lasercraft.laser.validator import validate_layers
 
@@ -144,6 +150,7 @@ class LaserPanel(PanelPage):
             col = color_map.get(iss.severity, pal.warning)
             for p1, p2 in iss.highlight_segments:
                 segs.append((p1, p2, col))
+        self.issue_list.setVisible(bool(rep.issues))
         self.canvas.set_diagnostic_segments(segs)
         self.lbl_summary.setText(
             f"Paths: {rep.total_paths} ({rep.closed_paths} closed, {rep.open_paths} open)  ·  Nodes: {rep.total_nodes}\n"
@@ -187,9 +194,9 @@ class LaserPanel(PanelPage):
             for orig, opt_lyr in zip(layers, new_layers):
                 orig.shapes = opt_lyr.shapes
         self.lbl_summary.setText(
-            f"Optimized! Removed {stats.get('removed_duplicates', 0)} duplicates, "
-            f"joined {stats.get('joined_paths', 0)} paths, "
-            f"nodes {stats.get('nodes_before', 0)} → {stats.get('nodes_after', 0)}."
+            f"Optimized: -{stats.get('removed_duplicates', 0)} duplicates, "
+            f"+{stats.get('joined_paths', 0)} joined, "
+            f"nodes {stats.get('nodes_before', 0)} → {stats.get('nodes_after', 0)}"
         )
         self.canvas.set_diagnostic_segments([])
         if self.chk_preview.isChecked():
@@ -247,7 +254,7 @@ class LaserPanel(PanelPage):
             svg_str = export_svg(self.ctrl.doc.width, self.ctrl.doc.height, layers, laser_friendly=True, dpi=dpi)
             with open(path, "w", encoding="utf-8") as f:
                 f.write(svg_str)
-            self.lbl_summary.setText(f"Exported laser SVG: {path}")
+            self.lbl_summary.setText(f"Exported: {path}")
         except OSError as exc:
             QMessageBox.warning(self, "Export Failed", f"Could not write laser SVG:\n{exc}")
 
