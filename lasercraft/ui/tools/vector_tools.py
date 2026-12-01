@@ -7,7 +7,7 @@ from __future__ import annotations
 import copy
 import math
 
-from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QKeyEvent, QMouseEvent, QPainter, QPainterPath, QPen, QPolygonF, QTransform
 from PyQt6.QtWidgets import QDoubleSpinBox, QHBoxLayout, QInputDialog, QLabel, QPushButton, QSpinBox, QWidget
 
@@ -1162,21 +1162,40 @@ class TextTool(_VectorCreateTool):
 
 
 class TraceTool(CanvasTool):
-    """Dedicated toolbar entry point for the contextual Image-to-Vector Trace workflow."""
+    """Dedicated toolbar entry point for the contextual Image-to-Vector Trace Studio."""
+
+    openStudioRequested = pyqtSignal()
 
     id = "trace_tool"
     name = "Trace"
     icon_name = "ws_trace"
     shortcut = "X"
     group = "trace"
-    tooltip = "Trace image to editable vector paths (X)"
+    tooltip = "Open Trace Studio to trace an image into editable vector paths (X)"
 
     def cursor(self):
         return Qt.CursorShape.CrossCursor
 
+    def build_options_widget(self) -> QWidget:
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
+        btn = QPushButton("Open Trace Studio…")
+        btn.setObjectName("PrimaryBtn")
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.clicked.connect(self.openStudioRequested.emit)
+        lay.addWidget(btn)
+        lbl = QLabel("Click the image or press Ctrl+Alt+T to trace in dedicated Trace Studio")
+        lbl.setObjectName("MutedLabel")
+        lay.addWidget(lbl)
+        lay.addStretch(1)
+        return w
+
     def mouse_press(self, doc_pt: QPointF, event: QMouseEvent) -> bool:
         if event.button() == Qt.MouseButton.LeftButton and self.canvas.doc:
-            self.statusMessage.emit("Adjust trace settings in the Trace panel, then Preview or Apply.")
+            self.statusMessage.emit("Opening Trace Studio…")
+            self.openStudioRequested.emit()
             return True
         return False
 

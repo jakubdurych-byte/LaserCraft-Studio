@@ -222,9 +222,9 @@ TOOL_PREVIEWS: dict[str, ToolPreviewSpec] = {
     ),
     # --- Trace, Measure & Navigate ---
     "trace_tool": ToolPreviewSpec(
-        "trace_tool", "Image Trace", "ws_trace",
-        "Convert a raster image or logo into clean, editable vector paths.",
-        "X", "Pick B&W Silhouette, Color, or Centerline in the Trace panel.", "trace",
+        "trace_tool", "Trace Studio", "ws_trace",
+        "Convert a raster image, logo, or sketch into precision editable vector paths.",
+        "X", "Click your image or press Ctrl+Alt+T to launch the dedicated Trace Studio.", "trace",
     ),
     "measure": ToolPreviewSpec(
         "measure", "Measure & Caliper", "measure",

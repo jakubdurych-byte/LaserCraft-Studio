@@ -184,6 +184,56 @@ def _reverse_subpath(sp: SubPath) -> SubPath:
     return SubPath(rev_nodes, sp.closed)
 
 
+def reverse_path(shape: PathShape) -> PathShape:
+    """Return a copy of ``shape`` with every subpath's direction reversed."""
+    dup = shape.to_path_shape()
+    dup.subpaths = [_reverse_subpath(sp) for sp in dup.subpaths]
+    return dup
+
+
+def join_path_shapes(shapes: list[PathShape], tolerance: float = 0.0) -> PathShape | None:
+    """Join multiple PathShapes into a single PathShape, connecting nearest open endpoints.
+
+    If ``tolerance > 0``, only open subpaths whose endpoints are within ``tolerance``
+    pixels are merged; if ``tolerance <= 0``, all open subpaths are chained greedily
+    by nearest endpoint.
+    """
+    if not shapes:
+        return None
+    base = shapes[0].to_path_shape()
+    all_sps: list[SubPath] = []
+    for sh in shapes:
+        ps = sh.to_path_shape()
+        all_sps.extend(ps.subpaths)
+    if not all_sps:
+        return base
+
+    combined = PathShape(style=base.style.copy(), name=base.name, subpaths=all_sps)
+    # Greedily merge closest open subpath pairs
+    while True:
+        open_indices = [i for i, sp in enumerate(combined.subpaths) if not sp.closed and len(sp.nodes) >= 2]
+        if len(open_indices) < 2:
+            break
+        best_dist = float("inf")
+        best_pair: tuple[int, bool, int, bool] | None = None
+        for idx_a_pos, ia in enumerate(open_indices):
+            spa = combined.subpaths[ia]
+            a_pts = ((False, spa.nodes[0]), (True, spa.nodes[-1]))
+            for ib in open_indices[idx_a_pos + 1 :]:
+                spb = combined.subpaths[ib]
+                b_pts = ((False, spb.nodes[0]), (True, spb.nodes[-1]))
+                for end_a, na in a_pts:
+                    for end_b, nb in b_pts:
+                        d = math.hypot(na.x - nb.x, na.y - nb.y)
+                        if d < best_dist:
+                            best_dist = d
+                            best_pair = (ia, end_a, ib, end_b)
+        if best_pair is None or (tolerance > 0 and best_dist > tolerance):
+            break
+        join_subpaths(combined, *best_pair)
+    return combined
+
+
 def join_subpaths(shape: PathShape, sp_a: int, end_a: bool, sp_b: int, end_b: bool) -> None:
     """Join two open subpaths at their specified endpoints (``end=True`` means last node, ``False`` means first).
 
@@ -524,6 +574,7 @@ def simplify_path(
     tolerance: float = 1.0,
     fit_curves: bool = True,
     force_fit: bool = False,
+    corner_angle_deg: float = 60.0,
 ) -> PathShape:
     """Simplify a :class:`PathShape` using Ramer-Douglas-Peucker and optional smooth cubic fitting."""
     dup = shape.to_path_shape()
@@ -547,7 +598,7 @@ def simplify_path(
             simp = _rdp(pts, tolerance)
         nodes = [Node(x, y) for x, y in simp]
         if fit_curves and (had_curves or force_fit) and len(nodes) >= 3:
-            _fit_smooth_handles(nodes, sp.closed)
+            _fit_smooth_handles(nodes, sp.closed, corner_angle_deg=corner_angle_deg)
         new_sps.append(SubPath(nodes, sp.closed))
     dup.subpaths = new_sps
     return dup

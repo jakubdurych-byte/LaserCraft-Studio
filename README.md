@@ -1,4 +1,4 @@
-# LaserCraft Studio 3.2.0
+# LaserCraft Studio 3.3.0
 
 A modern, modular, offline-first creative suite for **Photo Grading, Raster Editing, Vector Design, Tracing, Laser Fabrication, Motion Graphics, Video Editing, and Multi-Format Export** built with Python & PyQt6.
 

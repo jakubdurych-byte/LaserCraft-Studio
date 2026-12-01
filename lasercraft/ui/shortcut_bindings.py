@@ -509,6 +509,7 @@ def register_studio_shortcuts(win: "LaserCraftWindow", mgr: ShortcutManager) -> 
     reg("vector.bool_sub", "Boolean Subtract", "Vector", "Ctrl+Alt+S", lambda: win.properties_panel._boolean("subtract"), contexts=("vector", "laser"), icon="layers", description="Subtract top vector shape from bottom shape.")
 
     # ==================== 10. Trace Workspace ====================
+    reg("trace.open_studio", "Open Trace Studio...", "Trace", "Ctrl+Alt+T", lambda: win.open_trace_studio(), contexts=("canvas",), icon="ws_trace", description="Open the dedicated Trace Studio for precision image-to-vector tracing, comparison views, and node editing.", keywords="trace studio vectorize svg convert")
     reg("trace.start", "Start Image Trace", "Trace", "F5", win.trace_panel._preview_trace, contexts=("trace",), icon="ws_trace", description="Run vector trace and show live preview overlay.", keywords="trace vectorize convert")
     reg("trace.preview", "Toggle Trace Preview", "Trace", "P", lambda: win.trace_panel._clear_overlay() if win.canvas._overlay_qimg is not None else win.trace_panel._preview_trace(), contexts=("trace",), icon="eye", description="Toggle the live vector trace preview overlay.")
     reg("trace.cycle_mode", "Switch Tracing Mode", "Trace", "Tab", lambda: _cycle_trace_mode(win), contexts=("trace",), icon="curves", description="Cycle between B&W Silhouette, Outlines, Centerline, and Color modes.")

@@ -152,6 +152,7 @@ class LaserCraftWindow(QMainWindow):
         self._clipboard_shapes: list = []
         self._clipboard_raster = None
         self._saved_trace_overlay = None
+        self._trace_studio = None
         self._workspace_id: str = "home"
         self._active_mode: str = "raster"
         self._previous_mode: str | None = None
@@ -410,6 +411,7 @@ class LaserCraftWindow(QMainWindow):
         self.enhance_panel = EnhancePanel(self.tasks)
         self.trace_panel = TracePanel(self.canvas, self.tasks)
         self.trace_panel.sendToVectorRequested.connect(lambda: self.send_to_workspace("vector"))
+        self.trace_panel.openStudioRequested.connect(lambda mode: self.open_trace_studio(initial_mode=mode))
         self.laser_panel = LaserPanel(self.canvas, tasks=self.tasks)
         self.layers_panel = LayersPanel()
         self.history_panel = HistoryPanel()
@@ -506,6 +508,8 @@ class LaserCraftWindow(QMainWindow):
             tool.statusMessage.connect(lambda m: self.status_msg.setText(m))
             if isinstance(tool, EyedropperTool):
                 tool.colorSampled.connect(self._on_eyedropper_sampled)
+            elif isinstance(tool, TraceTool):
+                tool.openStudioRequested.connect(self.open_trace_studio)
             self._tools[tool.id] = tool
             self._tool_catalog[tool.id] = {
                 "name": tool.name,
@@ -602,7 +606,8 @@ class LaserCraftWindow(QMainWindow):
         m_tools = mb.addMenu("&Tools")
         self._act(m_tools, "Background Removal", None, "ws_cutout", lambda: self.switch_workspace("cutout"))
         self._act(m_tools, "Adjust Tone & Color", None, "adjust", lambda: self._focus_inspector_panel("adjustments"))
-        self._act(m_tools, "Image-to-Vector Trace", None, "ws_trace", lambda: self.switch_workspace("trace"))
+        self._act(m_tools, "Trace Studio...", "Ctrl+Alt+T", "ws_trace", self.open_trace_studio, action_id="trace.open_studio")
+        self._act(m_tools, "Image-to-Vector Trace Workspace", None, "ws_trace", lambda: self.switch_workspace("trace"))
         self._act(m_tools, "Upscale & AI Enhance", None, "ws_enhance", lambda: self.switch_workspace("enhance"))
         self._act(m_tools, "Laser Cut & Engrave Prep", None, "ws_laser", lambda: self.switch_workspace("laser"))
         m_tools.addSeparator()
@@ -1765,7 +1770,10 @@ class LaserCraftWindow(QMainWindow):
         elif action == "open_adjust":
             self._focus_inspector_panel("adjustments")
         elif action == "open_trace":
-            self.switch_workspace("trace")
+            if self.active_controller is not None:
+                self.open_trace_studio()
+            else:
+                self.switch_workspace("trace")
         elif action == "open_enhance":
             self.switch_workspace("enhance")
         elif action == "open_laser":
@@ -2284,7 +2292,96 @@ class LaserCraftWindow(QMainWindow):
         iw = self.prefs_mgr.prefs.inspector_width
         self.editor_splitter.setSizes([max(500, self.width() - iw), iw])
 
+    def open_trace_studio(self, initial_mode: str | None = None, modal: bool = False):
+        """Launch the dedicated Trace Studio window for the active raster layer or document."""
+        ctrl = self.active_controller
+        if ctrl is None:
+            self.status_msg.setText("Open or import an image first to launch Trace Studio.")
+            return None
+
+        doc = ctrl.doc
+        active = doc.active_layer
+        src_layer: RasterLayer | None = active if isinstance(active, RasterLayer) else None
+        if src_layer is None:
+            rasters = [lyr for lyr in doc.all_layers() if isinstance(lyr, RasterLayer) and doc.is_effectively_visible(lyr)]
+            if rasters:
+                src_layer = rasters[-1]
+
+        if src_layer is not None:
+            src_name = src_layer.name or doc.name
+            src_id = src_layer.id
+            lh, lw = src_layer.image.shape[:2]
+            ox, oy = int(round(src_layer.x)), int(round(src_layer.y))
+            if ox == 0 and oy == 0 and lw == doc.width and lh == doc.height:
+                rgba = src_layer.image.copy()
+            else:
+                rgba = np.zeros((doc.height, doc.width, 4), dtype=np.uint8)
+                dx0 = max(0, ox)
+                dy0 = max(0, oy)
+                sx0 = max(0, -ox)
+                sy0 = max(0, -oy)
+                cw = min(doc.width - dx0, lw - sx0)
+                ch = min(doc.height - dy0, lh - sy0)
+                if cw > 0 and ch > 0:
+                    rgba[dy0 : dy0 + ch, dx0 : dx0 + cw] = src_layer.image[sy0 : sy0 + ch, sx0 : sx0 + cw]
+        else:
+            src_name = doc.name
+            src_id = None
+            rgba = doc.composite()
+
+        if self._trace_studio is not None:
+            try:
+                self._trace_studio.close()
+            except Exception:
+                pass
+            self._trace_studio = None
+
+        from lasercraft.ui.trace_studio import TraceStudioDialog
+
+        studio = TraceStudioDialog(
+            rgba,
+            source_name=src_name,
+            source_layer_id=src_id,
+            controller=ctrl,
+            tasks=self.tasks,
+            dpi=doc.dpi,
+            initial_mode=initial_mode,
+            parent=self,
+        )
+
+        def _on_applied(new_layers: list, res_mode: str, open_in_laser: bool) -> None:
+            self.canvas.set_overlay_image(None)
+            self.canvas.update()
+            self.layers_panel.refresh()
+            self.properties_panel.refresh()
+            self.history_panel.refresh()
+            total_paths = sum(len(l.shapes) for l in new_layers)
+            self.status_msg.setText(f"Trace Studio applied {total_paths} vector path(s) ({res_mode}).")
+            if open_in_laser:
+                self.send_to_workspace("laser")
+
+        def _on_closed(*_args) -> None:
+            if self._trace_studio is studio:
+                self._trace_studio = None
+
+        studio.traceApplied.connect(_on_applied)
+        studio.finished.connect(_on_closed)
+        self._trace_studio = studio
+        if modal:
+            studio.exec()
+        else:
+            studio.show()
+            studio.raise_()
+            studio.activateWindow()
+        return studio
+
     def closeEvent(self, event) -> None:
+        if getattr(self, "_trace_studio", None) is not None:
+            try:
+                self._trace_studio.close()
+            except Exception:
+                pass
+            self._trace_studio = None
         if hasattr(self, "_autosave_timer"):
             self._autosave_timer.stop()
         if hasattr(self, "motion_workspace"):

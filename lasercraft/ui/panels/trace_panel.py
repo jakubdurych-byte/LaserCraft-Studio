@@ -15,9 +15,10 @@ _COLOR_MODES = {"color_separation", "multicolor", "photo_simplify"}
 
 
 class TracePanel(PanelPage):
-    """Focused Vector Trace workflow: Method + primary slider -> Preview / Apply / Cancel, Advanced collapsed."""
+    """Focused Vector Trace workflow with quick preview controls + dedicated Trace Studio launcher."""
 
     sendToVectorRequested = pyqtSignal()
+    openStudioRequested = pyqtSignal(str)
 
     def __init__(self, canvas: StudioCanvas, tasks: TaskManager, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -29,13 +30,27 @@ class TracePanel(PanelPage):
 
         # --- Basic Trace Controls ---
         s_mode = self.section("Vector Trace", True)
+        self.btn_open_studio = button(
+            "Open Trace Studio…",
+            "ws_trace",
+            lambda: self.openStudioRequested.emit(str(self.cmb_mode.currentData() or "outlines")),
+            primary=True,
+        )
+        self.btn_open_studio.setToolTip(
+            "Open the dedicated Trace Studio window with side-by-side Split/Diff preview, node editing, selective tracing & laser prep (Ctrl+Alt+T)"
+        )
+        s_mode.addWidget(self.btn_open_studio)
+
         self.cmb_mode = combo([
             ("B&W Silhouette", "silhouette"),
             ("Laser Outlines", "outlines"),
+            ("Line Art (Adaptive)", "line_art"),
             ("Single-Line Centerline", "centerline"),
             ("Edge Contours", "edges"),
             ("Color Separation", "color_separation"),
             ("Multi-Color", "multicolor"),
+            ("High Precision", "high_precision"),
+            ("Simplified Clean", "simplified"),
             ("Sketch", "sketch"),
             ("Crisp Logo", "logo"),
             ("Photo Simplify", "photo_simplify"),
