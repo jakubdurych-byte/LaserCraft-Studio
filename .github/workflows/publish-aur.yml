@@ -1,0 +1,131 @@
+name: Build Arch Package & Publish to AUR
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without leading v (defaults to lasercraft.__version__)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  arch-and-aur:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release version
+        id: ver
+        run: |
+          if [ -n "${{ github.event.inputs.version }}" ]; then
+            V="${{ github.event.inputs.version }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            V="${GITHUB_REF#refs/tags/v}"
+          else
+            V="$(python3 -c 'import lasercraft; print(lasercraft.__version__)')"
+          fi
+          V="${V#v}"
+          echo "version=${V}" >> "$GITHUB_OUTPUT"
+          echo "Building Arch package for version ${V}"
+
+      - name: Prepare Arch PKGBUILD and build .pkg.tar.zst in Arch Linux container
+        run: |
+          mkdir -p arch-out
+          cp packaging/arch/PKGBUILD arch-out/PKGBUILD
+          sed -i "s/^pkgver=.*/pkgver=${{ steps.ver.outputs.version }}/" arch-out/PKGBUILD
+          sed -i "s/^pkgrel=.*/pkgrel=1/" arch-out/PKGBUILD
+
+          docker run --rm \
+            -v "${PWD}/arch-out:/work" \
+            archlinux:base-devel \
+            bash -euo pipefail -c '
+              pacman -Syu --noconfirm pacman-contrib python
+              useradd -m builder
+              cp /work/PKGBUILD /home/builder/PKGBUILD
+              chown -R builder:builder /home/builder
+              su - builder -c "
+                set -euo pipefail
+                updpkgsums
+                makepkg --printsrcinfo > .SRCINFO
+                makepkg -f --nodeps --noconfirm
+              "
+              cp /home/builder/PKGBUILD /work/PKGBUILD
+              cp /home/builder/.SRCINFO /work/.SRCINFO
+              cp /home/builder/lasercraft-studio-*.pkg.tar.zst /work/
+              cd /work
+              repo-add lasercraft-studio.db.tar.gz lasercraft-studio-*.pkg.tar.zst
+            '
+          ls -la arch-out/
+
+      - name: Upload Arch package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LaserCraftStudio-ArchLinux
+          path: |
+            arch-out/lasercraft-studio-*.pkg.tar.zst
+            arch-out/lasercraft-studio.db.tar.gz
+            arch-out/PKGBUILD
+            arch-out/.SRCINFO
+
+      - name: Attach Arch .pkg.tar.zst package to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            arch-out/lasercraft-studio-*.pkg.tar.zst
+            arch-out/PKGBUILD
+            arch-out/.SRCINFO
+
+      - name: Publish updated PKGBUILD & .SRCINFO to AUR
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          PKGVER: ${{ steps.ver.outputs.version }}
+        run: |
+          if [ -z "${AUR_SSH_PRIVATE_KEY}" ]; then
+            echo "::notice::AUR_SSH_PRIVATE_KEY secret is not configured yet; skipping AUR push. The Arch .pkg.tar.zst package has been built and published to GitHub Releases."
+            exit 0
+          fi
+
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "${AUR_SSH_PRIVATE_KEY}" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          ssh-keyscan -t ed25519,rsa aur.archlinux.org >> ~/.ssh/known_hosts 2>/dev/null
+
+          cat > ~/.ssh/config << 'EOF'
+          Host aur.archlinux.org
+            IdentityFile ~/.ssh/aur
+            User aur
+            IdentitiesOnly yes
+          EOF
+          chmod 600 ~/.ssh/config
+
+          git clone ssh://aur@aur.archlinux.org/lasercraft-studio.git /tmp/aur-repo
+          cd /tmp/aur-repo
+          git checkout -B master
+          cp "${GITHUB_WORKSPACE}/arch-out/PKGBUILD" ./PKGBUILD
+          cp "${GITHUB_WORKSPACE}/arch-out/.SRCINFO" ./.SRCINFO
+          cat > .gitignore << 'EOF'
+          *
+          !PKGBUILD
+          !.SRCINFO
+          !.gitignore
+          EOF
+
+          git config user.name "${GITHUB_ACTOR:-LaserCraft Studio Bot}"
+          git config user.email "${GITHUB_ACTOR:-lasercraft}@users.noreply.github.com"
+          git add -f PKGBUILD .SRCINFO .gitignore
+          if git diff --cached --quiet; then
+            echo "AUR package is already up to date at ${PKGVER}."
+          else
+            git commit -m "Update lasercraft-studio to ${PKGVER}"
+            git push origin master
+          fi

@@ -1,4 +1,4 @@
-# LaserCraft Studio 3.3.0
+# LaserCraft Studio 3.3.1
 
 A modern, modular, offline-first creative suite for **Photo Grading, Raster Editing, Vector Design, Tracing, Laser Fabrication, Motion Graphics, Video Editing, and Multi-Format Export** built with Python & PyQt6.
 
@@ -36,6 +36,27 @@ LaserCraft Studio 2.0 can be packaged as a **completely standalone desktop appli
   - `LaserCraftStudio-2.0.0-windows-portable.zip` (unzip and run `LaserCraftStudio.exe` anywhere)
 - **Option B — Build Locally on Windows:**
   Double-click `packaging\windows\build_windows.bat` (install [Inno Setup 6](https://jrsoftware.org/isinfo.php) if you also want the `.exe` setup wizard).
+
+### Arch Linux / CachyOS Native Package
+
+Install directly from GitHub Releases (no AUR account required):
+
+```bash
+sudo pacman -U https://github.com/jakubdurych-byte/LaserCraft-Studio/releases/download/v3.3.1/lasercraft-studio-3.3.1-1-any.pkg.tar.zst
+```
+
+Or build from source with `makepkg`:
+
+```bash
+cd packaging/arch
+updpkgsums && makepkg -si
+```
+
+Once published to the AUR, install and update with any AUR helper:
+
+```bash
+yay -S lasercraft-studio
+```
 
 ### Linux Standalone Bundle
 

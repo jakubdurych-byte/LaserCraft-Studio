@@ -1,0 +1,61 @@
+# Maintainer: Jakub Durych <jakubdurych-byte@users.noreply.github.com>
+pkgname=lasercraft-studio
+pkgver=3.3.1
+pkgrel=1
+pkgdesc="Modular creative suite for photo grading, raster editing, vector design, precision tracing, laser prep, motion, and video"
+arch=('any')
+url="https://github.com/jakubdurych-byte/LaserCraft-Studio"
+license=('MIT')
+depends=(
+    'python'
+    'python-pyqt6'
+    'qt6-svg'
+    'python-pillow'
+    'python-numpy'
+    'python-opencv'
+    'python-scipy'
+    'python-scikit-image'
+    'hicolor-icon-theme'
+)
+optdepends=(
+    'potrace: faster B&W silhouette and outline vector tracing'
+    'ffmpeg: H.264, WebM, and audio export in Video and Motion workspaces'
+    'python-onnxruntime-cpu: local ONNX AI background removal models'
+)
+conflicts=('lasercraft-studio-bin' 'lasercraft-studio-git')
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    cd "${srcdir}/LaserCraft-Studio-${pkgver}"
+    python -m compileall -q -f -d "/usr/lib/${pkgname}" lasercraft main.py
+}
+
+package() {
+    cd "${srcdir}/LaserCraft-Studio-${pkgver}"
+
+    # Application package, entry point, and bundled assets
+    install -d "${pkgdir}/usr/lib/${pkgname}"
+    cp -a lasercraft assets main.py "${pkgdir}/usr/lib/${pkgname}/"
+
+    # Executable launcher in /usr/bin
+    install -d "${pkgdir}/usr/bin"
+    cat > "${pkgdir}/usr/bin/${pkgname}" << 'EOF'
+#!/bin/sh
+exec python3 /usr/lib/lasercraft-studio/main.py "$@"
+EOF
+    chmod 755 "${pkgdir}/usr/bin/${pkgname}"
+
+    # Desktop entry, MIME type (.lcproj), and icons
+    install -Dm644 packaging/aur/lasercraft-studio.desktop \
+        "${pkgdir}/usr/share/applications/${pkgname}.desktop"
+    install -Dm644 packaging/aur/lasercraft-studio.xml \
+        "${pkgdir}/usr/share/mime/packages/${pkgname}.xml"
+    install -Dm644 assets/icon.svg \
+        "${pkgdir}/usr/share/icons/hicolor/scalable/apps/${pkgname}.svg"
+    install -Dm644 assets/icon.png \
+        "${pkgdir}/usr/share/icons/hicolor/256x256/apps/${pkgname}.png"
+
+    # MIT license
+    install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}
