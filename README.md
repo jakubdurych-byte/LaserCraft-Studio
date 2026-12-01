@@ -39,10 +39,11 @@ LaserCraft Studio 2.0 can be packaged as a **completely standalone desktop appli
 
 ### Arch Linux / CachyOS Native Package
 
-Install directly from GitHub Releases (no AUR account required):
+Install directly from GitHub Releases (no AUR account required — download locally first so `pacman` uses `LocalFileSigLevel = Optional`):
 
 ```bash
-sudo pacman -U https://github.com/jakubdurych-byte/LaserCraft-Studio/releases/download/v3.3.1/lasercraft-studio-3.3.1-1-any.pkg.tar.zst
+curl -LO https://github.com/jakubdurych-byte/LaserCraft-Studio/releases/download/v3.3.1/lasercraft-studio-3.3.1-1-any.pkg.tar.zst
+sudo pacman -U lasercraft-studio-3.3.1-1-any.pkg.tar.zst
 ```
 
 Or build from source with `makepkg`:
